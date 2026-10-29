@@ -38,9 +38,37 @@ import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { cn } from '@/lib/utils.ts';
 import MobileCard from './MobileCard.tsx';
 import ContinueReadingRail from './ContinueReadingRail.tsx';
+import * as SyncAPI from '@/API/SyncAPI';
+import { DESKTOP_SOURCE_KEY, openDesktopBook } from '@/API/desktopStreaming';
 
 type BookOrSeries = DisplayBook | DisplaySeries;
 type Shelf = 'series' | 'books';
+
+function DesktopCard({
+  item,
+  peerId,
+  bookId,
+  onOpen,
+}: {
+  item: BookOrSeries;
+  peerId: string;
+  bookId: string;
+  onOpen: () => void;
+}) {
+  const [cover, setCover] = React.useState('');
+  React.useEffect(() => {
+    let active = true;
+    SyncAPI.readRemotePage(peerId, bookId, 0)
+      .then((src) => {
+        if (active) setCover(src);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [peerId, bookId]);
+  return <MobileCard item={{ ...item, cover_url: cover }} onOpen={onOpen} />;
+}
 
 const SORTS: { field: SortField; label: string }[] = [
   { field: 'name', label: 'sortByName' },
@@ -90,6 +118,65 @@ export default function MobileHome({
     React.useState<SearchFilterState>(defaultFilterState);
   const [shelf, setShelf] = React.useState<Shelf>('series');
   const [filterOpen, setFilterOpen] = React.useState(false);
+  const [peers, setPeers] = React.useState<SyncAPI.SyncPeer[]>([]);
+  const [source, setSource] = React.useState(
+    () => sessionStorage.getItem(DESKTOP_SOURCE_KEY) ?? 'local'
+  );
+  const [remoteBooks, setRemoteBooks] = React.useState<SyncAPI.StreamBook[]>(
+    []
+  );
+  const [remoteError, setRemoteError] = React.useState('');
+  const [remoteLoading, setRemoteLoading] = React.useState(false);
+  const [desktopSeries, setDesktopSeries] = React.useState<string | null>(() =>
+    sessionStorage.getItem('desktop.streaming.series')
+  );
+
+  React.useEffect(() => {
+    let active = true;
+    const refresh = () =>
+      SyncAPI.listPeers()
+        .then((list) => {
+          if (active)
+            setPeers(
+              list.filter(
+                (p) => p.paired && !['android', 'ios'].includes(p.platform)
+              )
+            );
+        })
+        .catch(() => {});
+    void SyncAPI.startSync()
+      .then(refresh)
+      .catch(() => {});
+    const unlisten = SyncAPI.onPeersChanged(refresh);
+    return () => {
+      active = false;
+      void unlisten.then((stop) => stop());
+    };
+  }, []);
+
+  React.useEffect(() => {
+    if (source === 'local') return;
+    let active = true;
+    setRemoteLoading(true);
+    setRemoteError('');
+    SyncAPI.startSync()
+      .then(() => SyncAPI.browseRemoteBooks(source))
+      .then((books) => {
+        if (active) setRemoteBooks(books);
+      })
+      .catch((error) => {
+        if (active) {
+          setRemoteBooks([]);
+          setRemoteError(String(error));
+        }
+      })
+      .finally(() => {
+        if (active) setRemoteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [source]);
 
   React.useEffect(() => {
     document.body.style.background = 'var(--theme-gradient, var(--background))';
@@ -141,8 +228,230 @@ export default function MobileHome({
 
   const empty = !isLoading && books.length === 0 && series.length === 0;
 
+  const sourceSelector = (
+    <select
+      aria-label="Library source"
+      value={source}
+      onChange={(event) => {
+        const value = event.target.value;
+        setSource(value);
+        setDesktopSeries(null);
+        sessionStorage.removeItem('desktop.streaming.series');
+        if (value === 'local') sessionStorage.removeItem(DESKTOP_SOURCE_KEY);
+        else sessionStorage.setItem(DESKTOP_SOURCE_KEY, value);
+      }}
+      className="h-10 w-full rounded-lg border bg-background px-3 text-sm"
+    >
+      <option value="local">This device</option>
+      {source !== 'local' && !peers.some((p) => p.id === source) && (
+        <option value={source}>Desktop library</option>
+      )}
+      {peers.map((peer) => (
+        <option key={peer.id} value={peer.id}>
+          {peer.name}
+        </option>
+      ))}
+    </select>
+  );
+
+  if (source !== 'local') {
+    const peerName =
+      peers.find((p) => p.id === source)?.name ?? 'Desktop library';
+    const filtered = remoteBooks
+      .filter((book) =>
+        book.title.toLowerCase().includes(filter.query.toLowerCase())
+      )
+      .sort((a, b) =>
+        a.title.localeCompare(b.title, undefined, { numeric: true })
+      );
+    const visibleBooks = desktopSeries
+      ? filtered.filter((book) => book.series_id === desktopSeries)
+      : filtered;
+    const cards: DisplayBook[] = visibleBooks.map((book) => ({
+      id: book.id,
+      external_id: book.id,
+      provider_id: 0,
+      provider_name: peerName,
+      title: book.title,
+      path: '',
+      cover_url: '',
+      description: '',
+      issue_number: '',
+      format: '',
+      page_count: book.page_count,
+      creators: [],
+      characters: [],
+      read: false,
+      reading: false,
+      unread: true,
+      favorite: false,
+      note: null,
+      lock: false,
+      reading_progress: {
+        last_page: book.last_page,
+        page_count: book.page_count,
+        percentage: book.page_count
+          ? (book.last_page * 100) / book.page_count
+          : 0,
+      },
+      extra: {},
+      series_id: book.series_id,
+    }));
+    const groups = new Map<
+      string,
+      { title: string; books: SyncAPI.StreamBook[] }
+    >();
+    for (const book of filtered) {
+      const id = book.series_id ?? `book:${book.id}`;
+      const group = groups.get(id) ?? {
+        title: book.series_title ?? book.title,
+        books: [],
+      };
+      group.books.push(book);
+      groups.set(id, group);
+    }
+    const seriesCards: DisplaySeries[] = [...groups].map(([id, group]) => ({
+      id,
+      external_id: id,
+      provider_id: 0,
+      provider_name: peerName,
+      title: group.title,
+      path: '',
+      cover_url: '',
+      bg_url: '',
+      description: '',
+      status: '',
+      start_date: '',
+      end_date: '',
+      score: 0,
+      genres: [],
+      volumes: null,
+      chapters: null,
+      characters: [],
+      staff: [],
+      note: null,
+      favorite: false,
+      lock: false,
+      book_count: group.books.length,
+      read_count: 0,
+      read_progress_text: '',
+      extra: {},
+    }));
+    const items: BookOrSeries[] =
+      !desktopSeries && shelf === 'series' ? seriesCards : cards;
+    return (
+      <div className="space-y-5">
+        {sourceSelector}
+        <input
+          type="search"
+          aria-label={t('searchInLibrary')}
+          placeholder={t('searchInLibrary')}
+          value={filter.query}
+          onChange={(e) => setFilter({ ...filter, query: e.target.value })}
+          className="h-11 w-full rounded-full border bg-muted/60 px-4 text-base"
+        />
+        {desktopSeries ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setDesktopSeries(null);
+              sessionStorage.removeItem('desktop.streaming.series');
+            }}
+          >
+            Back to series
+          </Button>
+        ) : (
+          <div
+            role="tablist"
+            className="flex gap-1 rounded-full bg-muted/70 p-1"
+          >
+            {(['series', 'books'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={shelf === id}
+                onClick={() => setShelf(id)}
+                className={cn(
+                  'flex-1 rounded-full px-3 py-2 text-sm font-medium',
+                  shelf === id && 'bg-background'
+                )}
+              >
+                {t(id)}
+              </button>
+            ))}
+          </div>
+        )}
+        {remoteLoading && (
+          <div className="flex justify-center py-16">
+            <Spinner />
+          </div>
+        )}
+        {remoteError && (
+          <div className="space-y-2 text-sm text-destructive">
+            <p>{remoteError}</p>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setRemoteLoading(true);
+                setRemoteError('');
+                SyncAPI.startSync()
+                  .then(() => SyncAPI.browseRemoteBooks(source))
+                  .then(setRemoteBooks)
+                  .catch((e) => setRemoteError(String(e)))
+                  .finally(() => setRemoteLoading(false));
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+        {!remoteLoading &&
+          !remoteError &&
+          (items.length ? (
+            <VirtualizedCardGrid
+              items={items}
+              handleOpenDetails={() => {}}
+              rowEstimate={250}
+              renderItem={(item) => {
+                const book =
+                  'page_count' in item
+                    ? remoteBooks.find((b) => b.id === item.id)
+                    : groups.get(item.id)?.books[0];
+                if (!book) return null;
+                return (
+                  <DesktopCard
+                    key={item.id}
+                    item={item}
+                    peerId={source}
+                    bookId={book.id}
+                    onOpen={() => {
+                      if ('page_count' in item || item.id.startsWith('book:'))
+                        openDesktopBook(source, peerName, book);
+                      else {
+                        setDesktopSeries(item.id);
+                        sessionStorage.setItem(
+                          'desktop.streaming.series',
+                          item.id
+                        );
+                      }
+                    }}
+                  />
+                );
+              }}
+            />
+          ) : (
+            <p className="py-10 text-center text-muted-foreground">
+              {t('nothingHere')}
+            </p>
+          ))}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
+      {peers.length > 0 && sourceSelector}
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground" />

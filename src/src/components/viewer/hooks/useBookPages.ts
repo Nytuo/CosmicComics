@@ -100,7 +100,7 @@ function loadBook(bookPath: string, onProgress: Progress): Promise<Loaded> {
   return task;
 }
 
-export function useBookPages(): BookPages {
+export function useBookPages(enabled = true): BookPages {
   const [state, setState] = React.useState<Omit<BookPages, 'reload'>>({
     status: 'loading',
     percentage: 0,
@@ -111,6 +111,7 @@ export function useBookPages(): BookPages {
   const [attempt, setAttempt] = React.useState(0);
 
   React.useEffect(() => {
+    if (!enabled) return;
     const bookPath = localStorage.getItem('currentBook');
     if (!bookPath) {
       setState((s) => ({ ...s, status: 'error', error: 'no-images-to-load' }));
@@ -149,7 +150,7 @@ export function useBookPages(): BookPages {
     return () => {
       alive = false;
     };
-  }, [attempt]);
+  }, [attempt, enabled]);
 
   const reload = React.useCallback(() => setAttempt((n) => n + 1), []);
   return { ...state, reload };

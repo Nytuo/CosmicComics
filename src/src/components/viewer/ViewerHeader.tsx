@@ -7,7 +7,11 @@ import {
   Minimize,
   Move,
   SlidersHorizontal,
+  Sparkles,
 } from 'lucide-react';
+import { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import UpscalerModelDownloadModal from '@/components/common/UpscalerModelDownloadModal.tsx';
 import { Button } from '@/components/ui/button';
 import {
   Tooltip,
@@ -36,6 +40,9 @@ interface ViewerHeaderProps {
   setZoomLevel: (z: number) => void;
   isMagnifierOn: boolean;
   setIsMagnifierOn: (v: boolean) => void;
+  isUpscaling?: boolean;
+  upscaleActive?: boolean;
+  onToggleUpscale?: () => void;
 }
 
 export default function ViewerHeader({
@@ -56,16 +63,57 @@ export default function ViewerHeader({
   setZoomLevel,
   isMagnifierOn,
   setIsMagnifierOn,
+  isUpscaling = false,
+  upscaleActive: controlledUpscaleActive,
+  onToggleUpscale,
 }: ViewerHeaderProps) {
   const { t } = useTranslation();
-  const { mobile } = usePlatform();
+  const { mobile, ai } = usePlatform();
+  const [showUpscalerModal, setShowUpscalerModal] = useState(false);
+  const [internalUpscaleActive, setInternalUpscaleActive] = useState(() => {
+    return localStorage.getItem('cosmic_ai_upscale') === 'true';
+  });
+
+  const upscaleActive = controlledUpscaleActive !== undefined ? controlledUpscaleActive : internalUpscaleActive;
+
+  async function handleToggleUpscale() {
+    try {
+      const exists = await invoke<boolean>('check_upscaler_model');
+      if (!exists) {
+        setShowUpscalerModal(true);
+      } else if (onToggleUpscale) {
+        onToggleUpscale();
+      } else {
+        const next = !internalUpscaleActive;
+        setInternalUpscaleActive(next);
+        localStorage.setItem('cosmic_ai_upscale', String(next));
+      }
+    } catch {
+      setShowUpscalerModal(true);
+    }
+  }
 
   return (
-    <header
-      className={`fixed top-0 z-50 flex items-center h-16 pt-[env(safe-area-inset-top)] box-content border-b border-border bg-background/80 backdrop-blur transition-all duration-200 ${
-        open ? 'md:ml-60 md:w-[calc(100%-240px)] w-full' : 'ml-0 w-full'
-      }`}
-    >
+    <>
+      {ai && !mobile && (
+        <UpscalerModelDownloadModal
+          open={showUpscalerModal}
+          onOpenChange={setShowUpscalerModal}
+          onDownloaded={() => {
+            if (onToggleUpscale && !upscaleActive) {
+              onToggleUpscale();
+            } else {
+              setInternalUpscaleActive(true);
+            }
+            localStorage.setItem('cosmic_ai_upscale', 'true');
+          }}
+        />
+      )}
+      <header
+        className={`fixed top-0 z-50 flex items-center h-16 pt-[env(safe-area-inset-top)] box-content border-b border-border bg-background/80 backdrop-blur transition-all duration-200 ${
+          open ? 'md:ml-60 md:w-[calc(100%-240px)] w-full' : 'ml-0 w-full'
+        }`}
+      >
       <div className="flex items-center w-full px-4">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -179,6 +227,28 @@ export default function ViewerHeader({
             </Tooltip>
           )}
 
+          {ai && !mobile && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant={upscaleActive ? 'secondary' : 'ghost'}
+                  size="icon"
+                  className="mr-2"
+                  onClick={handleToggleUpscale}
+                >
+                  <Sparkles className={`h-5 w-5 ${isUpscaling ? 'animate-spin' : ''}`} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {isUpscaling
+                  ? 'Upscaling this page…'
+                  : upscaleActive
+                  ? 'AI upscaling on (Real-ESRGAN)'
+                  : 'Enable AI upscaling (Real-ESRGAN)'}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -206,5 +276,6 @@ export default function ViewerHeader({
         </div>
       </div>
     </header>
+    </>
   );
 }

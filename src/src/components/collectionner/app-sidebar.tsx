@@ -11,6 +11,8 @@ import {
   LibraryBig,
   BarChart3,
   RefreshCcw,
+  Radio,
+  Wand2,
 } from 'lucide-react';
 import {
   Sidebar,
@@ -45,6 +47,8 @@ export function AppSidebar({
   onOpenLibraries,
   onOpenStats,
   onOpenSync,
+  onOpenStreamingServer,
+  onOpenOrganizer,
   onExtractMissingImages,
   ...props
 }: React.ComponentProps<typeof Sidebar> & {
@@ -61,6 +65,8 @@ export function AppSidebar({
   onOpenLibraries: () => void;
   onOpenStats: () => void;
   onOpenSync: () => void;
+  onOpenStreamingServer: () => void;
+  onOpenOrganizer: () => void;
   onExtractMissingImages: () => void;
 }) {
   const { t } = useTranslation();
@@ -145,6 +151,20 @@ export function AppSidebar({
                   <span>{t('sync_title')}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {!platform.mobile && (
+                <>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton onClick={closing(onOpenStreamingServer)} tooltip="Desktop Stream">
+                      <Radio /><span>Desktop Stream</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton onClick={closing(onOpenOrganizer)} tooltip="Auto Organizer & Tagger">
+                      <Wand2 /><span>Auto Organizer</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </>
+              )}
               {platform.downloaders && (
                 <SidebarMenuItem>
                   <SidebarMenuButton
@@ -193,6 +213,15 @@ export function AppSidebar({
                 <DropdownMenuItem onClick={closing(onOpenSettings)}>
                   <Settings className="mr-2 h-4 w-4" />
                   {t('settings')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={closing(onOpenStreamingServer)}>
+                  <Radio className="mr-2 h-4 w-4" />
+                  Desktop Stream
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={closing(onOpenOrganizer)}>
+                  <Wand2 className="mr-2 h-4 w-4" />
+                  Auto Organizer & Tagger
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onClick={closing(onExtractMissingImages)}>

@@ -140,9 +140,10 @@ pub fn run() {
                 commands::open_file::open(app.handle(), &path);
             }
 
-            let model_path = PathBuf::from(&base_path).join("model.onnx");
             #[cfg(all(feature = "ai", desktop))]
             {
+                let model_path = PathBuf::from(&base_path).join("model.onnx");
+                let upscaler_path = PathBuf::from(&base_path).join("upscaler.onnx");
                 if model_path.exists() {
                     let model_path_str = model_path.to_str().unwrap();
                     match panel_detection_service::init_model(model_path_str) {
@@ -155,10 +156,19 @@ pub fn run() {
                         model_path
                     );
                 }
+
+                if upscaler_path.exists() {
+                    let upscaler_path_str = upscaler_path.to_str().unwrap();
+                    match services::upscaler_service::init_upscaler(upscaler_path_str) {
+                        Ok(_) => tracing::info!("AI Upscaler initialized from: {:?}", upscaler_path_str),
+                        Err(e) => tracing::warn!("Failed to init AI Upscaler: {}", e),
+                    }
+                }
             }
 
             #[cfg(not(all(feature = "ai", desktop)))]
             {
+                let model_path = PathBuf::from(&base_path).join("model.onnx");
                 if model_path.exists() {
                     tracing::warn!(
                         "AI Model found at {:?} but application was compiled without AI support.",
@@ -231,6 +241,9 @@ pub fn run() {
             commands::sync::sync_forget,
             commands::sync::sync_run,
             commands::sync::sync_transfer,
+            commands::sync::streaming_remote_books,
+            commands::sync::streaming_remote_page,
+            commands::sync::streaming_remote_progress,
             commands::profile::download_database,
             commands::profile::refresh_metadata_by_provider,
             commands::collectionner::fill_blank_images,
@@ -298,6 +311,12 @@ pub fn run() {
             commands::settings::save_api_credentials,
             commands::ai_model::check_ai_model,
             commands::ai_model::download_ai_model,
+            #[cfg(desktop)]
+            commands::ai_model::get_ai_models_status,
+            #[cfg(desktop)]
+            commands::ai_model::delete_ai_model,
+            #[cfg(desktop)]
+            commands::ai_model::delete_upscaler_model,
             commands::pdfium::check_pdfium,
             commands::pdfium::get_pdfium_platform_info,
             commands::pdfium::download_pdfium,
@@ -456,6 +475,28 @@ pub fn run() {
             downloaders::viz::load_viz_latest_cache,
             #[cfg(desktop)]
             downloaders::viz::insert_viz_book_to_db,
+            #[cfg(desktop)]
+            commands::upscaler::check_upscaler_model,
+            #[cfg(desktop)]
+            commands::upscaler::download_upscaler_model,
+            #[cfg(desktop)]
+            commands::upscaler::upscale_page,
+            #[cfg(desktop)]
+            commands::upscaler::clear_upscale_cache,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_start,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_stop,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_status,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_get_ips,
+            #[cfg(desktop)]
+            commands::organizer::organizer_scan_folder,
+            #[cfg(desktop)]
+            commands::organizer::organizer_apply,
+            #[cfg(desktop)]
+            commands::organizer::organizer_check_disk_space,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

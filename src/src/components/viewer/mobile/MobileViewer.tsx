@@ -28,6 +28,12 @@ import VerticalStage, { type VerticalStageHandle } from './VerticalStage.tsx';
 import MobileViewerChrome from './MobileViewerChrome.tsx';
 import MobilePagesDrawer from './MobilePagesDrawer.tsx';
 import MobileReaderSettings from './MobileReaderSettings.tsx';
+import {
+  clearDesktopSession,
+  readDesktopSession,
+} from '@/API/desktopStreaming';
+import { useDesktopPages } from './useDesktopPages';
+import { saveRemoteProgress } from '@/API/SyncAPI';
 
 const BACKDROP: Record<Backdrop, string> = {
   black: '#000000',
@@ -56,13 +62,19 @@ const fileName = (path: string | null) =>
 export default function MobileViewer() {
   const { t } = useTranslation();
   const bookPath = localStorage.getItem('currentBook');
-  const source = useBookPages();
+  const desktopSession = React.useMemo(
+    () => (bookPath ? null : readDesktopSession()),
+    [bookPath]
+  );
+  const localSource = useBookPages(!desktopSession);
   const context = useBookContext(bookPath);
   const { prefs, update, reset } = useReaderPrefs(context.seriesId);
 
+  const [index, setIndex] = React.useState(0);
+  const remoteSource = useDesktopPages(desktopSession, index);
+  const source = desktopSession ? remoteSource : localSource;
   const total = source.pages.length;
   const lastIndex = Math.max(0, total - 1);
-  const [index, setIndex] = React.useState(0);
   const [started, setStarted] = React.useState(false);
   const [chromeVisible, setChromeVisible] = React.useState(true);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -74,6 +86,7 @@ export default function MobileViewer() {
   const [wide, setWide] = React.useState(isWideLandscape);
   const paged = React.useRef<PagedStageHandle>(null);
   const vertical = React.useRef<VerticalStageHandle>(null);
+  const remoteSave = React.useRef<Promise<void>>(Promise.resolve());
 
   const rtl = prefs.readingMode === 'rtl';
   const isVertical = prefs.readingMode === 'vertical';
@@ -92,15 +105,33 @@ export default function MobileViewer() {
     []
   );
   const title =
-    jellyfinSession?.title ?? context.book?.title ?? fileName(bookPath);
-  const bookmarks = useBookmarks(bookId);
+    desktopSession?.book.title ??
+    jellyfinSession?.title ??
+    context.book?.title ??
+    fileName(bookPath);
+  const bookmarks = useBookmarks(
+    bookId,
+    desktopSession
+      ? `desktop.bookmarks.${desktopSession.peerId}.${desktopSession.book.id}`
+      : undefined
+  );
 
   // Resume where the reader left off (a bookmark can request a specific page).
   React.useEffect(() => {
     if (started || source.status !== 'ready' || !context.loaded) return;
     const requested = localStorage.getItem('currentPage');
     localStorage.removeItem('currentPage');
-    const saved = context.book?.reading_progress?.last_page ?? 0;
+    const progressKey = desktopSession
+      ? `desktop.progress.${desktopSession.peerId}.${desktopSession.book.id}`
+      : '';
+    const localRemoteProgress = progressKey
+      ? localStorage.getItem(progressKey)
+      : null;
+    const saved = desktopSession
+      ? localRemoteProgress === null
+        ? desktopSession.book.last_page
+        : Number(localRemoteProgress)
+      : (context.book?.reading_progress?.last_page ?? 0);
     const finishedBefore = context.book?.read && saved >= total - 1;
     const start =
       requested !== null ? parseInt(requested) : finishedBefore ? 0 : saved;
@@ -109,7 +140,31 @@ export default function MobileViewer() {
     if (context.book?.unread) {
       TauriAPI.updateBookStatusOne('reading', context.book.id).catch(() => {});
     }
-  }, [started, source.status, context.loaded, context.book, total]);
+  }, [
+    started,
+    source.status,
+    context.loaded,
+    context.book,
+    total,
+    desktopSession,
+  ]);
+
+  React.useEffect(() => {
+    if (!started || !desktopSession || furthest >= total) return;
+    const { peerId, book } = desktopSession;
+    const key = `desktop.progress.${peerId}.${book.id}`;
+    localStorage.setItem(key, String(furthest));
+    remoteSave.current = remoteSave.current
+      .catch(() => {})
+      .then(() => saveRemoteProgress(peerId, book.id, furthest))
+      .then(() => {
+        if (localStorage.getItem(key) === String(furthest))
+          localStorage.removeItem(key);
+      })
+      .catch((error) => {
+        console.warn('Could not save desktop reading progress:', error);
+      });
+  }, [started, desktopSession, furthest, total]);
 
   useProgressSaver(started ? bookId : null, furthest, lastIndex);
   useReadingSession(furthest, false, lastIndex);
@@ -214,6 +269,7 @@ export default function MobileViewer() {
   }, [turn, goTo, lastIndex, rtl, isVertical, settingsOpen, pagesOpen]);
 
   const exit = () => {
+    clearDesktopSession();
     window.location.href = '/collectionner';
   };
 

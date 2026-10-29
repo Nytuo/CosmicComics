@@ -52,20 +52,19 @@ lazy_static::lazy_static! {
 }
 
 #[cfg(all(feature = "ai", desktop))]
-fn eval_graph(
-    model: &ComputeModel,
+pub fn eval_onnx_graph(
+    proto: &ModelProto,
+    initializers: &HashMap<String, Tensor>,
+    device: &Device,
     initial_inputs: std::collections::HashMap<String, Tensor>,
 ) -> candle_core::Result<std::collections::HashMap<String, Tensor>> {
     use candle_onnx::onnx::NodeProto;
 
-    let graph = model
-        .proto
+    let graph = proto
         .graph
         .as_ref()
         .ok_or_else(|| candle_core::Error::Msg("model has no graph".to_string()))?;
-    let device = &model.device;
-
-    let mut values: std::collections::HashMap<String, Tensor> = model.initializers.clone();
+    let mut values: std::collections::HashMap<String, Tensor> = initializers.clone();
     values.extend(initial_inputs);
 
     fn run_one(
@@ -298,7 +297,7 @@ pub fn init_model(model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let proto = candle_onnx::read_file(model_path)?;
 
     #[cfg(target_os = "macos")]
-    let device = Device::new_metal(0).unwrap_or_else(|_| {
+    let device = std::panic::catch_unwind(|| Device::new_metal(0)).ok().and_then(|result| result.ok()).unwrap_or_else(|| {
         info!("Metal unavailable, falling back to CPU.");
         Device::Cpu
     });
@@ -399,7 +398,8 @@ pub fn detect_panels(
     let mut inputs = std::collections::HashMap::new();
     inputs.insert(input_name, input_tensor);
 
-    let outputs = eval_graph(&m, inputs).map_err(|e| format!("Inference failed: {}", e))?;
+    let outputs = eval_onnx_graph(&m.proto, &m.initializers, &m.device, inputs)
+        .map_err(|e| format!("Inference failed: {}", e))?;
 
     let output_name = graph
         .output

@@ -118,7 +118,8 @@ struct Runtime {
     ctx: Arc<ServerCtx>,
     port: u16,
     shutdown: Option<oneshot::Sender<()>>,
-    mdns: Option<(ServiceDaemon, String)>,
+    mdns: Option<ServiceDaemon>,
+    announced_service: Option<String>,
     browsing: Arc<AtomicBool>,
     discoverable: bool,
 }
@@ -128,6 +129,15 @@ static DISCOVERED: Lazy<std::sync::Mutex<HashMap<String, Discovered>>> =
     Lazy::new(|| std::sync::Mutex::new(HashMap::new()));
 /// Last manifest received from each peer, used to copy its books.
 static MANIFESTS: Lazy<Mutex<HashMap<String, Manifest>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static STREAMING_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_streaming_enabled(enabled: bool) {
+    STREAMING_ENABLED.store(enabled, Ordering::SeqCst);
+}
+
+pub fn streaming_enabled() -> bool {
+    STREAMING_ENABLED.load(Ordering::SeqCst)
+}
 
 fn new_pin() -> String {
     format!("{:06}", rand::random::<u32>() % 1_000_000)
@@ -459,16 +469,136 @@ fn router(ctx: Arc<ServerCtx>) -> Router {
             &format!("{API_PREFIX}/cover/{{kind}}/{{id}}"),
             get(cover_handler),
         )
+        .route(&format!("{API_PREFIX}/browse/books"), get(stream_books_handler))
+        .route(&format!("{API_PREFIX}/browse/page/{{id}}/{{page}}"), get(stream_page_handler))
+        .route(&format!("{API_PREFIX}/browse/progress/{{id}}"), post(stream_progress_handler))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(ctx)
+}
+
+async fn stream_progress_handler(
+    AxState(ctx): AxState<Arc<ServerCtx>>, AxPath(id): AxPath<String>, headers: HeaderMap, body: Bytes,
+) -> Response {
+    if !streaming_enabled() { return status(StatusCode::NOT_FOUND, "streaming is off"); }
+    let purpose = format!("browse/progress/{id}");
+    let (_, key) = match peer_key(&ctx, &headers, &purpose) { Ok(v) => v, Err(r) => return r };
+    let Ok(page) = sync::open_json::<i64>(&key, &body, &purpose) else { return status(StatusCode::BAD_REQUEST, "invalid progress") };
+    let Ok(repo) = (ctx.hooks.repo)().await else { return status(StatusCode::SERVICE_UNAVAILABLE, "database unavailable") };
+    let Ok(Some(book)) = repo.get_book_by_id(&id).await else { return status(StatusCode::NOT_FOUND, "book unavailable") };
+    let count = if book.page_count > 0 { book.page_count } else { crate::services::archive_service::get_pages_count_from_path(&book.path).await.unwrap_or(0) };
+    if page < 0 || page >= count { return status(StatusCode::BAD_REQUEST, "page out of range"); }
+    match repo.update_reading_progress(&id, page).await {
+        Ok(_) => sync::seal(&key, b"ok", &purpose).into_response(),
+        Err(_) => status(StatusCode::INTERNAL_SERVER_ERROR, "cannot save progress"),
+    }
+}
+
+async fn stream_books_handler(
+    AxState(ctx): AxState<Arc<ServerCtx>>,
+    headers: HeaderMap,
+) -> Response {
+    if !streaming_enabled() { return status(StatusCode::NOT_FOUND, "streaming is off"); }
+    let path = "browse/books";
+    let (_, key) = match peer_key(&ctx, &headers, path) { Ok(v) => v, Err(r) => return r };
+    let Ok(repo) = (ctx.hooks.repo)().await else { return status(StatusCode::SERVICE_UNAVAILABLE, "database unavailable") };
+    let Ok(books) = repo.get_all_books().await else { return status(StatusCode::INTERNAL_SERVER_ERROR, "cannot load books") };
+    let series: HashMap<String, String> = repo.get_all_series().await.unwrap_or_default().into_iter()
+        .filter_map(|s| s.id.as_ref().map(|id| (sync::record_key(&id.to_string()), s.title.clone())))
+        .collect();
+    let mut entries = Vec::new();
+    for book in books {
+        let Some(id) = book.id.as_ref().map(|r| sync::record_key(&r.to_string())) else { continue };
+        if book.path.contains("://") || !Path::new(&book.path).exists() { continue; }
+        let count = if book.page_count > 0 { book.page_count } else {
+            crate::services::archive_service::get_pages_count_from_path(&book.path).await.unwrap_or(0)
+        };
+        let series_id = book.series_id.as_deref().map(sync::record_key);
+        let series_title = series_id.as_ref().and_then(|id| series.get(id));
+        if count > 0 { entries.push(serde_json::json!({"id": id, "title": book.title, "page_count": count, "series_id": series_id, "series_title": series_title, "last_page": book.last_page})); }
+    }
+    sync::seal(&key, &serde_json::to_vec(&entries).unwrap_or_default(), path).into_response()
+}
+
+async fn stream_page_handler(
+    AxState(ctx): AxState<Arc<ServerCtx>>,
+    AxPath((id, page)): AxPath<(String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    if !streaming_enabled() { return status(StatusCode::NOT_FOUND, "streaming is off"); }
+    let path = format!("browse/page/{id}/{page}");
+    let (_, key) = match peer_key(&ctx, &headers, &path) { Ok(v) => v, Err(r) => return r };
+    let Ok(repo) = (ctx.hooks.repo)().await else { return status(StatusCode::SERVICE_UNAVAILABLE, "database unavailable") };
+    let Ok(Some(book)) = repo.get_book_by_id(&id).await else { return status(StatusCode::NOT_FOUND, "book unavailable") };
+    if book.path.contains("://") || !Path::new(&book.path).exists() { return status(StatusCode::NOT_FOUND, "book unavailable"); }
+    match crate::services::archive_service::get_page_from_path(&book.path, page as i64).await {
+        Ok(data) => sync::seal(&key, &data, &path).into_response(),
+        _ => status(StatusCode::NOT_FOUND, "page unavailable"),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StreamBook {
+    pub id: String,
+    pub title: String,
+    pub page_count: i64,
+    pub series_id: Option<String>,
+    pub series_title: Option<String>,
+    pub last_page: i64,
+}
+
+#[tauri::command]
+pub async fn streaming_remote_books(state: State<'_, AppState>, peer_id: String) -> Result<Vec<StreamBook>, String> {
+    let base = base_path(&state).await;
+    let me = this_device(&base)?;
+    let (_, key) = paired(&base, &peer_id)?;
+    let address = reach(&peer_id, None, &base).await?;
+    let purpose = "browse/books";
+    let bytes = send_checked(authed(http().get(url(&address, "/browse/books")), &me.id, &key, purpose))
+        .await?.bytes().await.map_err(|e| e.to_string())?;
+    let plain = sync::open(&key, &bytes, purpose)?;
+    serde_json::from_slice(&plain).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn streaming_remote_page(
+    state: State<'_, AppState>, peer_id: String, book_id: String, page: usize,
+) -> Result<String, String> {
+    let base = base_path(&state).await;
+    let me = this_device(&base)?;
+    let (_, key) = paired(&base, &peer_id)?;
+    let address = reach(&peer_id, None, &base).await?;
+    let purpose = format!("browse/page/{book_id}/{page}");
+    let bytes = send_checked(authed(http().get(url(&address, &format!("/browse/page/{book_id}/{page}"))), &me.id, &key, &purpose))
+        .await?.bytes().await.map_err(|e| e.to_string())?;
+    let plain = sync::open(&key, &bytes, &purpose)?;
+    let mime = match sync::image_extension(&plain) {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/jpeg",
+    };
+    Ok(format!("data:{mime};base64,{}", B64.encode(plain)))
+}
+
+#[tauri::command]
+pub async fn streaming_remote_progress(state: State<'_, AppState>, peer_id: String, book_id: String, page: i64) -> Result<(), String> {
+    let base = base_path(&state).await;
+    let me = this_device(&base)?;
+    let (_, key) = paired(&base, &peer_id)?;
+    let address = reach(&peer_id, None, &base).await?;
+    let purpose = format!("browse/progress/{book_id}");
+    let body = sync::seal_json(&key, &page, &purpose)?;
+    let response = send_checked(authed(http().post(url(&address, &format!("/browse/progress/{book_id}"))), &me.id, &key, &purpose).body(body)).await?
+        .bytes().await.map_err(|e| e.to_string())?;
+    sync::open(&key, &response, &purpose)?;
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // mDNS
 // ---------------------------------------------------------------------------
 
-fn announce(device: &DeviceInfo, port: u16) -> Result<(ServiceDaemon, String), String> {
-    let daemon = ServiceDaemon::new().map_err(|e| e.to_string())?;
+fn announce(daemon: &ServiceDaemon, device: &DeviceInfo, port: u16) -> Result<String, String> {
     let host = format!("cc-{}.local.", &device.id[..12.min(device.id.len())]);
     let props = [
         ("id", device.id.as_str()),
@@ -481,7 +611,7 @@ fn announce(device: &DeviceInfo, port: u16) -> Result<(ServiceDaemon, String), S
         .enable_addr_auto();
     let fullname = service.get_fullname().to_string();
     daemon.register(service).map_err(|e| e.to_string())?;
-    Ok((daemon, fullname))
+    Ok(fullname)
 }
 
 fn browse(daemon: &ServiceDaemon, own_id: String, app: AppHandle, running: Arc<AtomicBool>) {
@@ -593,12 +723,21 @@ async fn reach(peer_id: &str, hint: Option<String>, base: &str) -> Result<String
     {
         candidates.push(last);
     }
-    candidates.dedup();
+    let mut seen = std::collections::HashSet::new();
+    candidates.retain(|address| seen.insert(address.clone()));
+
+    // A device can advertise several interfaces (Wi-Fi, Ethernet, VPN). Probe
+    // them together so an unreachable address cannot stall a working one.
+    let mut probes = futures::stream::FuturesUnordered::new();
     for address in candidates {
-        if let Ok(info) = fetch_info(&address).await {
-            if info.id == peer_id {
-                return Ok(address);
-            }
+        probes.push(async move {
+            let result = fetch_info(&address).await;
+            (address, result)
+        });
+    }
+    while let Some((address, result)) = probes.next().await {
+        if result.is_ok_and(|info| info.id == peer_id) {
+            return Ok(address);
         }
     }
     Err("The device cannot be reached. Open the sync window on it too.".into())
@@ -702,27 +841,39 @@ pub async fn sync_start(state: State<'_, AppState>, app: AppHandle) -> Result<Sy
     let (port, shutdown) = serve(ctx.clone()).await?;
 
     let browsing = Arc::new(AtomicBool::new(true));
-    let mdns = match announce(&device, port) {
-        Ok((daemon, fullname)) => {
-            browse(&daemon, device.id.clone(), app.clone(), browsing.clone());
-            Some((daemon, fullname))
-        }
+    // Browsing and announcing are independent mDNS operations. A failed
+    // announcement must not prevent this device from finding peers.
+    let daemon = match ServiceDaemon::new() {
+        Ok(daemon) => Some(daemon),
         Err(e) => {
             warn!("[sync] mDNS unavailable: {}", e);
             None
         }
     };
+    let announced_service = daemon.as_ref().and_then(|daemon| {
+        match announce(daemon, &device, port) {
+            Ok(fullname) => Some(fullname),
+            Err(e) => {
+                warn!("[sync] cannot announce this device over mDNS: {}", e);
+                None
+            }
+        }
+    });
+    if let Some(daemon) = daemon.as_ref() {
+        browse(daemon, device.id.clone(), app.clone(), browsing.clone());
+    }
     info!(
         "[sync] listening on port {} (mDNS: {})",
         port,
-        mdns.is_some()
+        announced_service.is_some()
     );
     let rt = Runtime {
         ctx,
         port,
         shutdown: Some(shutdown),
-        discoverable: mdns.is_some(),
-        mdns,
+        discoverable: announced_service.is_some(),
+        mdns: daemon,
+        announced_service,
         browsing,
     };
     let status = current_status(&rt).await;
@@ -732,10 +883,13 @@ pub async fn sync_start(state: State<'_, AppState>, app: AppHandle) -> Result<Sy
 
 #[tauri::command]
 pub async fn sync_stop() -> Result<(), String> {
+    if streaming_enabled() { return Ok(()); }
     if let Some(mut rt) = RUNTIME.lock().await.take() {
         rt.browsing.store(false, Ordering::Relaxed);
-        if let Some((daemon, fullname)) = rt.mdns.take() {
-            let _ = daemon.unregister(&fullname);
+        if let Some(daemon) = rt.mdns.take() {
+            if let Some(fullname) = rt.announced_service.take() {
+                let _ = daemon.unregister(&fullname);
+            }
             let _ = daemon.shutdown();
         }
         if let Some(tx) = rt.shutdown.take() {
@@ -1454,6 +1608,44 @@ mod tests {
             .unwrap();
         assert!(again.remote_books.is_empty(), "nothing left to copy");
         assert_eq!(book.title, "Saga 01");
+
+        // Streaming is opt-in and uses the same pairing key as cc-sync.
+        let (_, key) = paired(phone.base(), &desktop_id).unwrap();
+        let closed = authed(http().get(url(&address, "/browse/books")), &phone_id, &key, "browse/books")
+            .send().await.unwrap();
+        assert_eq!(closed.status(), StatusCode::NOT_FOUND);
+        {
+            let file = std::fs::File::create(&file).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            zip.start_file("001.png", zip::write::SimpleFileOptions::default()).unwrap();
+            use std::io::Write;
+            zip.write_all(b"\x89PNG page").unwrap();
+            zip.finish().unwrap();
+        }
+        set_streaming_enabled(true);
+        let unauthorized = http().get(url(&address, "/browse/books")).send().await.unwrap();
+        assert_eq!(unauthorized.status(), StatusCode::UNAUTHORIZED);
+        let response = send_checked(authed(http().get(url(&address, "/browse/books")), &phone_id, &key, "browse/books"))
+            .await.unwrap().bytes().await.unwrap();
+        let books: Vec<StreamBook> = serde_json::from_slice(&sync::open(&key, &response, "browse/books").unwrap()).unwrap();
+        assert!(books.iter().any(|b| b.title == "Saga 01"));
+        let page_path = format!("browse/page/{}/0", wanted.id);
+        let page = send_checked(authed(
+            http().get(url(&address, &format!("/browse/page/{}/0", wanted.id))),
+            &phone_id, &key, &page_path,
+        )).await.unwrap().bytes().await.unwrap();
+        assert_eq!(sync::open(&key, &page, &page_path).unwrap(), b"\x89PNG page");
+        let progress_path = format!("browse/progress/{}", wanted.id);
+        let progress = sync::seal_json(&key, &0_i64, &progress_path).unwrap();
+        let response = send_checked(authed(http().post(url(&address, &format!("/browse/progress/{}", wanted.id))), &phone_id, &key, &progress_path).body(progress))
+            .await.unwrap().bytes().await.unwrap();
+        assert_eq!(sync::open(&key, &response, &progress_path).unwrap(), b"ok");
+        assert_eq!(desktop.repo.get_book_by_id(&wanted.id).await.unwrap().unwrap().last_page, 0);
+        let invalid = sync::seal_json(&key, &10_i64, &progress_path).unwrap();
+        let response = authed(http().post(url(&address, &format!("/browse/progress/{}", wanted.id))), &phone_id, &key, &progress_path)
+            .body(invalid).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        set_streaming_enabled(false);
 
         SyncStore::new(desktop.base())
             .remove_peer(&phone_id)

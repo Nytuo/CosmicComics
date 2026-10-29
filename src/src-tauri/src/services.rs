@@ -18,3 +18,9 @@ pub mod pdfium_service;
 pub mod profile_service;
 pub mod stats_service;
 pub mod sync_service;
+#[cfg(desktop)]
+pub mod comicvine_service;
+#[cfg(desktop)]
+pub mod organizer_service;
+#[cfg(desktop)]
+pub mod upscaler_service;

@@ -153,7 +153,7 @@ export default function VerticalStage({
     >
       {pages.map((src, i) => (
         <div
-          key={src}
+          key={i}
           data-index={i}
           className="relative w-full"
           style={{ minHeight: loaded.has(i) ? undefined : '60svh' }}

@@ -41,6 +41,13 @@ fn all_credential_definitions() -> Vec<CredentialDefinition> {
             provider: "Google Books".into(),
         },
         CredentialDefinition {
+            key: "comicvine_api_key".into(),
+            label: "ComicVine API Key".into(),
+            description: "Used by the library organizer to match comic volumes".into(),
+            is_secret: true,
+            provider: "ComicVine".into(),
+        },
+        CredentialDefinition {
             key: "metron_api_key".into(),
             label: "Metron API Token".into(),
             description: "API token generated from your metron.cloud account page — takes precedence over username/password when set".into(),

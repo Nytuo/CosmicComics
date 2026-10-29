@@ -20,6 +20,8 @@ import AboutDialog from './dialogs/AboutDialog.tsx';
 import SyncDialog from './dialogs/SyncDialog.tsx';
 import BookmarksDialog from './dialogs/BookmarksDialog.tsx';
 import SettingsDialog from './dialogs/SettingsDialog.tsx';
+import StreamingServerDialog from './dialogs/StreamingServerDialog.tsx';
+import OrganizerDialog from './dialogs/OrganizerDialog.tsx';
 import { AppSidebar } from './app-sidebar.tsx';
 import MobileShell, {
   type MobileSection,
@@ -56,6 +58,8 @@ export default function MiniDrawer({
   const [openSettings, setOpenSettings] = React.useState(false);
   const [openAbout, setOpenAbout] = React.useState(false);
   const [openSync, setOpenSync] = React.useState(false);
+  const [openStreamingServer, setOpenStreamingServer] = React.useState(false);
+  const [openOrganizer, setOpenOrganizer] = React.useState(false);
   const [showLibraries, setShowLibraries] = React.useState(false);
   const [downloadersOpen, setDownloadersOpen] = React.useState(false);
   const [jellyfinNav, setJellyfinNav] = React.useState<JellyfinNav | null>(
@@ -222,7 +226,7 @@ export default function MiniDrawer({
         }
       })();
     }
-  }, [searchLoading]);
+  }, [searchLoading, searchOptions.length]);
 
   React.useEffect(() => {
     if (!searchOpen) {
@@ -470,6 +474,19 @@ export default function MiniDrawer({
         openModal={openSettings}
         onClose={() => setOpenSettings(false)}
       />
+      {!mobile && (
+        <>
+          <StreamingServerDialog
+            open={openStreamingServer}
+            onClose={() => setOpenStreamingServer(false)}
+          />
+          <OrganizerDialog
+            open={openOrganizer}
+            onClose={() => setOpenOrganizer(false)}
+            onComplete={() => setRefreshKey((k) => k + 1)}
+          />
+        </>
+      )}
       <APISelectorDialog
         openModal={openAPISelector}
         onClose={() => {
@@ -513,6 +530,8 @@ export default function MiniDrawer({
             onOpenLibraries={() => setOpenLibraries()}
             onOpenStats={() => setOpenStats()}
             onOpenSync={() => setOpenSync(true)}
+            onOpenStreamingServer={() => setOpenStreamingServer(true)}
+            onOpenOrganizer={() => setOpenOrganizer(true)}
             onExtractMissingImages={extractMissingImages}
           />
 

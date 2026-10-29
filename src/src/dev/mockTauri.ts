@@ -241,6 +241,7 @@ const bookmarks: { id: string; book_id: string; page: number }[] = [];
 export function installTauriMock() {
   const flavor = (sessionStorage.getItem('mockTauri') ?? 'desktop') as Flavor;
   const mobile = flavor === 'mobile';
+  let streaming = false;
 
   mockWindows('main');
   mockIPC(
@@ -312,6 +313,73 @@ export function installTauriMock() {
         case 'is_directory':
         case 'check_pdfium':
         case 'check_ai_model':
+        case 'check_upscaler_model':
+          return true;
+        case 'get_ai_models_status':
+          return {
+            hardware: 'Apple Metal (GPU Accelerated)',
+            panel_model: {
+              installed: true,
+              path: '/mock/model.onnx',
+              size_bytes: 42000000,
+            },
+            upscaler_model: {
+              installed: true,
+              path: '/mock/upscaler.onnx',
+              size_bytes: 65000000,
+            },
+            upscale_cache_bytes: 12500000,
+          };
+        case 'delete_ai_model':
+        case 'delete_upscaler_model':
+          return null;
+        case 'download_upscaler_model':
+        case 'clear_upscale_cache':
+          return null;
+        case 'upscale_page':
+          return 'cached_upscaled.jpg';
+        case 'streaming_server_status':
+          return {
+            running: streaming,
+            port: streaming ? 8089 : 0,
+            lan_addresses: streaming ? ['http://192.168.1.10:8089'] : [],
+            client_count: 0,
+          };
+        case 'streaming_server_start':
+          streaming = true;
+          return {
+            running: true,
+            port: 8089,
+            lan_addresses: ['http://192.168.1.10:8089'],
+            client_count: 0,
+          };
+        case 'streaming_server_stop':
+          streaming = false;
+          return null;
+        case 'streaming_server_get_ips':
+          return ['http://192.168.1.10:8089'];
+        case 'streaming_remote_books':
+          return [1, 2, 3].map((n) => ({ id: `desktop-${n}`, title: `Nebula Riders #${n}`, page_count: PAGES_PER_BOOK, series_id: 'desktop-series', series_title: 'Nebula Riders', last_page: 0 }));
+        case 'streaming_remote_page':
+          return pageUri(String(a.bookId), Number(a.page));
+        case 'streaming_remote_progress':
+        case 'sync_stop':
+          return null;
+        case 'sync_start':
+          return { device: { id: 'mock-phone', name: 'Phone', platform: 'ios', version: '3.0' }, pin: '123456', port: 8080, addresses: [], discoverable: true };
+        case 'sync_peers':
+          return mobile ? [{ id: 'mock-desktop', name: 'Desktop', platform: 'macos', paired: true, online: true, addresses: ['127.0.0.1:8089'], last_sync: null }] : [];
+        case 'organizer_scan_folder':
+          return [];
+        case 'organizer_apply':
+          return {
+            processed: 0,
+            success: 0,
+            failures: [],
+            backup_path: null,
+            manifest_path: null,
+          };
+        case 'organizer_check_disk_space':
           return true;
         case 'path_exists':
           return true;
@@ -324,7 +392,6 @@ export function installTauriMock() {
         case 'jellyfin_list_servers':
         case 'jellyfin_get_resume':
         case 'jellyfin_offline_list':
-        case 'sync_peers':
           return [];
         case 'get_api_credentials':
           return {};

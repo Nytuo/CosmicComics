@@ -114,7 +114,11 @@ pub struct FormatAvailability {
 }
 
 pub async fn get_gbapi_comics_by_id(id: &str) -> Result<Volume> {
-    let url = format!("https://www.googleapis.com/books/v1/volumes/{}", id);
+    get_gbapi_comics_by_id_from("https://www.googleapis.com/books/v1", id).await
+}
+
+pub(crate) async fn get_gbapi_comics_by_id_from(base: &str, id: &str) -> Result<Volume> {
+    let url = format!("{}/volumes/{}", base.trim_end_matches('/'), id);
     debug!("{}", url);
 
     let response = reqwest::get(&url).await?;
@@ -127,6 +131,10 @@ pub async fn get_gbapi_comics_by_id(id: &str) -> Result<Volume> {
     Ok(volume)
 }
 pub async fn search_gbapi_comics_by_name(name: &str, cred: String) -> Result<Value> {
+    search_gbapi_comics_by_name_from("https://www.googleapis.com/books/v1", name, cred).await
+}
+
+pub(crate) async fn search_gbapi_comics_by_name_from(base: &str, name: &str, cred: String) -> Result<Value> {
     if name.is_empty() {
         error!("Name is empty");
         return Err(anyhow!("Name is empty"));
@@ -142,7 +150,8 @@ pub async fn search_gbapi_comics_by_name(name: &str, cred: String) -> Result<Val
         .to_string();
 
     let url = format!(
-        "https://www.googleapis.com/books/v1/volumes?q={}&maxResults=1&key={}",
+        "{}/volumes?q={}&maxResults=1&key={}",
+        base.trim_end_matches('/'),
         urlencoding::encode(&sanitized_name),
         cred
     );

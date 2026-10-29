@@ -1,0 +1,64 @@
+# Denv Sandbox Configuration for CosmicComics
+# Zero-Config Ephemeral Micro-VM with Seamless Host GUI Window Bridge (Tauri v2 + Vite + Rust)
+version: "1"
+project: cosmiccomics
+description: Instant isolated Micro-VM for CosmicComics with Tauri v2, WebKitGTK, and host GUI display forwarding
+
+defaults:
+  driver: apple-virtualization  # Auto-falls back to linux-kvm-firecracker on Linux or windows-whpx on Windows
+  storage: persistent-cow       # Instant O(1) APFS / Reflink Copy-on-Write clone
+  vcpus: 4
+  memory_mb: 4096
+  isolated: false
+
+sandboxes:
+  cosmiccomics-dev:
+    image: rust:1.80-slim-bookworm
+    storage: persistent-cow
+    vcpus: 4
+    memory_mb: 4096
+
+    # System toolchain & WebKitGTK dependencies required for Tauri v2 Linux GUI compilation
+    packages:
+      - nodejs
+      - npm
+      - rustc
+      - cargo
+      - build-essential
+      - pkg-config
+      - libwebkit2gtk-4.1-dev
+      - libssl-dev
+      - libgtk-3-dev
+      - libayatana-appindicator3-dev
+      - librsvg2-dev
+      - curl
+      - git
+
+    # Host port auto-forwarding to localhost
+    ports:
+      - "1420:1420"   # Vite Dev Server & HMR
+      - "8765:8765"   # Mock In-App Updater Server
+
+    # Fast sub-millisecond VirtioFS filesystem shares & sample test library
+    folders:
+      - "./src:/workspace:virtiofs"
+      - "./sample-comics:/comics:virtiofs"
+
+    # Forward host display server (XQuartz on macOS, Wayland/X11 on Linux, WSLg on Windows)
+    gui: true
+    gui_apps:
+      - "npm --prefix /workspace run dev"
+      - "npm --prefix /workspace run dev:vite"
+      - "/workspace/src-tauri/target/debug/cosmiccomics"
+
+    env:
+      RUST_BACKTRACE: "1"
+      TAURI_DEV_HOST: "0.0.0.0"
+      WEBKIT_DISABLE_COMPOSITING_MODE: "1"
+      COSMIC_COMICS_LIBRARY_DIR: "/comics"
+
+    # Pre-warm & compile pipeline before capturing the instant golden snapshot
+    init:
+      - "node -v && cargo --version"
+      - "npm --prefix /workspace install --prefer-offline"
+      - "npm --prefix /workspace run build:vite"

@@ -16,5 +16,11 @@ pub mod sync;
 #[cfg(desktop)]
 pub mod updater;
 pub mod viewer;
+#[cfg(desktop)]
+pub mod upscaler;
+#[cfg(desktop)]
+pub mod streaming;
+#[cfg(desktop)]
+pub mod organizer;
 #[allow(unused_imports)]
 pub use state::AppState;

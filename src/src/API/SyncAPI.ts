@@ -67,6 +67,29 @@ export interface TransferProgress {
   total: number;
 }
 
+export interface StreamBook {
+  id: string;
+  title: string;
+  page_count: number;
+  series_id: string | null;
+  series_title: string | null;
+  last_page: number;
+}
+
+export const browseRemoteBooks = (peerId: string): Promise<StreamBook[]> =>
+  invoke('streaming_remote_books', { peerId });
+export const readRemotePage = (
+  peerId: string,
+  bookId: string,
+  page: number
+): Promise<string> => invoke('streaming_remote_page', { peerId, bookId, page });
+export const saveRemoteProgress = (
+  peerId: string,
+  bookId: string,
+  page: number
+): Promise<void> =>
+  invoke('streaming_remote_progress', { peerId, bookId, page });
+
 export const startSync = (): Promise<SyncStatus> => invoke('sync_start');
 export const stopSync = (): Promise<void> => invoke('sync_stop');
 export const syncStatus = (): Promise<SyncStatus | null> =>

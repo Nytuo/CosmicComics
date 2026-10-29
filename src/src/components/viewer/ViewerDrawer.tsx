@@ -22,6 +22,7 @@ import ViewerNavigationControls from './ViewerNavigationControls.tsx';
 import ViewerLoadingOverlay from './ViewerLoadingOverlay.tsx';
 import ViewerPanelDebugOverlay from './ViewerPanelDebugOverlay.tsx';
 import ViewerImageDisplay from './ViewerImageDisplay.tsx';
+import { precacheUpscaledPages, useUpscaledPage } from './hooks/useUpscaledPage.ts';
 import ReaderSettingsDialog from './dialogs/ReaderSettingsDialog.tsx';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.ts';
 import { useSlideShow } from './hooks/useSlideShow.ts';
@@ -63,7 +64,7 @@ export default function PersistentDrawerLeft() {
   const [currentPage, setCurrentPage] = React.useState<number>(0);
   const [bookLoaded, setBookLoaded] = React.useState(false);
   const CosmicComicsTemp = localStorage.getItem('CosmicComicsTemp') ?? '';
-  let CosmicComicsTempI = localStorage.getItem('CosmicComicsTempI') ?? '';
+  const cosmicComicsTempI = React.useRef(localStorage.getItem('CosmicComicsTempI') ?? '');
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [rotation, setRotation] = React.useState(0);
   const [zoomLevel, setZoomLevel] = React.useState(1);
@@ -105,6 +106,39 @@ export default function PersistentDrawerLeft() {
     percentage: 0,
     current_file: '',
   });
+
+  const [upscaleActive, setUpscaleActive] = React.useState(() => {
+    return localStorage.getItem('cosmic_ai_upscale') === 'true';
+  });
+
+  const bookPath = localStorage.getItem('currentBook') ?? '';
+  const currentZeroBasedPage = Math.max(
+    0,
+    currentPage > 0 ? currentPage - 1 : 0
+  );
+  const imageOneIndex = imageOne ? preloadedImages.indexOf(imageOne) : -1;
+  const imageTwoIndex = imageTwo ? preloadedImages.indexOf(imageTwo) : -1;
+
+  const {
+    src: upscaledImageOne,
+    isUpscaling: isUpscalingOne,
+  } = useUpscaledPage(imageOne, bookPath, imageOneIndex >= 0 ? imageOneIndex : currentZeroBasedPage, upscaleActive && platform.ai);
+  const {
+    src: upscaledImageTwo,
+    isUpscaling: isUpscalingTwo,
+  } = useUpscaledPage(imageTwo, bookPath, imageTwoIndex, upscaleActive && platform.ai);
+
+  const displayedImageOne =
+    upscaleActive && upscaledImageOne ? upscaledImageOne : imageOne;
+  const displayedImageTwo =
+    upscaleActive && upscaledImageTwo ? upscaledImageTwo : imageTwo;
+  const isUpscaling = upscaleActive && (isUpscalingOne || isUpscalingTwo);
+
+  React.useEffect(() => {
+    if (bookLoaded && upscaleActive && platform.ai) {
+      void precacheUpscaledPages(bookPath, totalPages, true);
+    }
+  }, [bookLoaded, bookPath, totalPages, upscaleActive, platform.ai]);
 
   React.useLayoutEffect(() => {
     window.addEventListener('resize', () => {
@@ -171,10 +205,10 @@ export default function PersistentDrawerLeft() {
   };
 
   const { t } = useTranslation();
-  let isADirectory: boolean = false;
+  const isADirectory = React.useRef(false);
 
   function getImageAssetUrl(filename: string): string {
-    if (isADirectory) {
+    if (isADirectory.current) {
       const bookPath = localStorage.getItem('currentBook') ?? '';
       return (
         convertFileSrc(`${bookPath}/${filename}`) + `?v=${sessionCacheBust}`
@@ -823,23 +857,23 @@ export default function PersistentDrawerLeft() {
       const curBook = localStorage.getItem('currentBook');
       if (curBook === null) return;
 
-      isADirectory = (await TauriAPI.isDirectory(curBook)) as boolean;
+      isADirectory.current = (await TauriAPI.isDirectory(curBook)) as boolean;
 
       setBookLoaded(true);
       const path = curBook;
-      Logger.info('CosmicComicsTempI : ' + CosmicComicsTempI);
+      Logger.info('CosmicComicsTempI : ' + cosmicComicsTempI.current);
 
       const isDir = (await TauriAPI.isDirectory(path)) as boolean;
       Logger.info('isDir CCTI: ' + isDir);
 
       if (isDir) {
         Logger.info('CCI is a directory');
-        CosmicComicsTempI = `${path}/`;
+        cosmicComicsTempI.current = `${path}/`;
         localStorage.setItem('CosmicComicsTempI', path + '/');
       }
 
       const existCCI = (await TauriAPI.pathExists(
-        CosmicComicsTempI
+        cosmicComicsTempI.current
       )) as boolean;
       Logger.info('existCCI : ' + existCCI);
 
@@ -858,7 +892,7 @@ export default function PersistentDrawerLeft() {
       } else if (isDir) {
         Logger.info('Trying to load images from CCI cache');
         const images = (await TauriAPI.listImagesInDirectory(
-          CosmicComicsTempI
+          cosmicComicsTempI.current
         )) as string[];
         listofImg = images.length === 0 ? [] : images;
         setListofImgState(images as any);
@@ -867,7 +901,7 @@ export default function PersistentDrawerLeft() {
       } else {
         Logger.info('CCI is a file');
 
-        const pathTxtPath = CosmicComicsTempI + 'path.txt';
+        const pathTxtPath = cosmicComicsTempI.current + 'path.txt';
         const existCCIP = (await TauriAPI.pathExists(pathTxtPath)) as boolean;
         Logger.info('path.txt exist? : ' + existCCIP);
 
@@ -892,7 +926,7 @@ export default function PersistentDrawerLeft() {
           } else {
             Logger.info('path.txt is equal to path, reading');
             const images = (await TauriAPI.listImagesInDirectory(
-              CosmicComicsTempI
+              cosmicComicsTempI.current
             )) as string[];
             listofImg = images.length === 0 ? [] : images;
             setListofImgState(images as any);
@@ -913,7 +947,7 @@ export default function PersistentDrawerLeft() {
         }
       }
     };
-    if (!bookLoaded && CosmicComicsTemp !== '' && CosmicComicsTempI !== '') {
+    if (!bookLoaded && CosmicComicsTemp !== '' && cosmicComicsTempI.current !== '') {
       LaunchViewer();
     }
   });
@@ -1245,6 +1279,13 @@ export default function PersistentDrawerLeft() {
           setZoomLevel={setZoomLevel}
           isMagnifierOn={isMagnifierOn}
           setIsMagnifierOn={setIsMagnifierOn}
+          isUpscaling={isUpscaling}
+          upscaleActive={upscaleActive}
+          onToggleUpscale={() => {
+            const next = !upscaleActive;
+            setUpscaleActive(next);
+            localStorage.setItem('cosmic_ai_upscale', String(next));
+          }}
         />
 
         <ViewerSidebar
@@ -1269,8 +1310,8 @@ export default function PersistentDrawerLeft() {
             isPanelZoomed={isPanelZoomed}
             isTransitioning={isTransitioning}
             panelTransform={panelTransform}
-            imageOne={imageOne}
-            imageTwo={imageTwo}
+            imageOne={displayedImageOne}
+            imageTwo={displayedImageTwo}
             origins={origins}
             baseWidth={baseWidth}
             baseHeight={baseHeight}
