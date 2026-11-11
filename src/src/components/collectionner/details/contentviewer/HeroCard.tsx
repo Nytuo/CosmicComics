@@ -7,7 +7,6 @@ import {
   ExternalLink,
   RefreshCw,
   SearchCheck,
-  CloudDownload,
   Star,
   Calendar,
   Trash2,
@@ -17,50 +16,16 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
-import { Progress } from '@/components/ui/progress';
-import { Spinner } from '@/components/ui/spinner';
 import { ActionButton } from '../../../common/ActionButton.tsx';
-import type { BookOrSeries } from './useContentViewer';
 import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum } from '@/utils/utils.ts';
-import type { IMarvelUnlimitedDownloadProgress } from '@/interfaces/IMarvelUnlimited';
-import type { IDCInfiniteDownloadProgress } from '@/interfaces/IDCInfinite';
-import type { IVizDownloadProgress } from '@/interfaces/IViz';
 import { openPath } from '@tauri-apps/plugin-opener';
 import { ToasterHandler } from '../../../common/ToasterHandler.tsx';
-import { getProvider } from '@/API/providers/ProviderRegistry.ts';
+import { useMobileLayout } from '@/hooks/use-mobile-layout.ts';
+import MobileHeroCard from '@/components/mobile/MobileHeroCard.tsx';
+import { DownloaderAction, type HeroCardProps } from './heroShared.tsx';
 
-interface HeroCardProps {
-  TheBook: BookOrSeries;
-  type: 'series' | 'volume';
-  provider: number;
-  externalUrl: string | null;
-  coverUrl: string;
-  title: string;
-  dateDisplay: React.ReactNode;
-  rating: number | null;
-  favorite: boolean;
-  hasFile: boolean | string | null;
-  downloadProgress?:
-    | IMarvelUnlimitedDownloadProgress
-    | IDCInfiniteDownloadProgress
-    | IVizDownloadProgress;
-  onDownloaderDetailPage?: (comic: any) => void;
-  onPlay: () => void;
-  onFavoriteToggle: () => void;
-  onStatusRead: () => void;
-  onStatusReading: () => void;
-  onStatusUnread: () => void;
-  onRatingChange: (star: number) => void;
-  onEditClick: () => void;
-  onRefreshMeta: () => void;
-  onRematchClick: () => void;
-  onDelete?: () => void;
-  onBack?: () => void;
-  statusBadge: React.ReactNode;
-}
-
-export function HeroCard({
+function DesktopHeroCard({
   TheBook,
   type,
   provider,
@@ -85,6 +50,9 @@ export function HeroCard({
   onDelete,
   onBack,
   statusBadge,
+  remote,
+  playLabel,
+  extraActions,
 }: HeroCardProps) {
   const { t } = useTranslation();
   const isVolume = type === 'volume';
@@ -98,7 +66,7 @@ export function HeroCard({
           variant="ghost"
           size="sm"
           onClick={onBack}
-          className="fixed top-0 m-2 z-50 gap-1.5 bg-background/80 backdrop-blur-sm hover:bg-background/90 shadow-md mb-4 w-fit"
+          className="fixed top-[calc(env(safe-area-inset-top)+3.5rem)] md:top-0 m-2 z-50 gap-1.5 bg-background/80 backdrop-blur-sm hover:bg-background/90 shadow-md mb-4 w-fit"
         >
           <ArrowLeft className="h-4 w-4" />
           <span className="text-sm">{t('back')}</span>
@@ -146,59 +114,12 @@ export function HeroCard({
                   )}
                 </h1>
 
-                {(provider === providerEnum.MarvelUnlimited ||
-                  provider === providerEnum.DCInfinite ||
-                  provider === providerEnum.Viz) &&
-                  onDownloaderDetailPage && (
-                    <div className="mt-2">
-                      {downloadProgress?.status === 'downloading' ? (
-                        <Badge variant="outline" className="gap-1">
-                          <Spinner size="sm" />
-                          {`${downloadProgress.currentPage}/${downloadProgress.totalPages}`}
-                        </Badge>
-                      ) : downloadProgress?.status === 'archiving' ||
-                        downloadProgress?.status === 'db_inserting' ? (
-                        <div className="flex flex-col gap-1">
-                          <Badge
-                            variant="outline"
-                            className="gap-1 whitespace-nowrap w-fit"
-                          >
-                            <Spinner size="sm" />
-                            {downloadProgress.message || t('Saving…')}
-                          </Badge>
-                          <Progress
-                            value={100}
-                            className="h-1 w-full animate-pulse"
-                          />
-                        </div>
-                      ) : downloadProgress?.status === 'completed' ? (
-                        <Badge className="bg-green-500/10 text-green-500 border-green-500/20">
-                          {t('downloaded')}
-                        </Badge>
-                      ) : downloadProgress?.status === 'error' ? (
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          onClick={() => onDownloaderDetailPage(TheBook)}
-                        >
-                          <CloudDownload className="h-4 w-4 mr-2" />
-                          {t('retry-download')}
-                        </Button>
-                      ) : (
-                        <Button
-                          onClick={() => onDownloaderDetailPage(TheBook)}
-                          size="sm"
-                        >
-                          <CloudDownload className="h-4 w-4 mr-2" />
-                          {t(
-                            'Download from ' +
-                              getProvider(provider)?.badgeName ||
-                              'unknown-provider'
-                          )}
-                        </Button>
-                      )}
-                    </div>
-                  )}
+                <DownloaderAction
+                  TheBook={TheBook}
+                  provider={provider}
+                  downloadProgress={downloadProgress}
+                  onDownloaderDetailPage={onDownloaderDetailPage}
+                />
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -216,19 +137,21 @@ export function HeroCard({
                 <span>{dateDisplay}</span>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {[1, 2, 3, 4, 5].map((star) => (
-                  <Star
-                    key={star}
-                    className={`h-5 w-5 cursor-pointer transition-colors ${
-                      rating !== null && star <= rating
-                        ? 'fill-yellow-400 text-yellow-400'
-                        : 'text-muted-foreground hover:text-yellow-300'
-                    }`}
-                    onClick={() => onRatingChange(star)}
-                  />
-                ))}
-              </div>
+              {!remote && (
+                <div className="flex items-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star
+                      key={star}
+                      className={`h-5 w-5 cursor-pointer transition-colors ${
+                        rating !== null && star <= rating
+                          ? 'fill-yellow-400 text-yellow-400'
+                          : 'text-muted-foreground hover:text-yellow-300'
+                      }`}
+                      onClick={() => onRatingChange(star)}
+                    />
+                  ))}
+                </div>
+              )}
 
               {type === 'series' &&
                 provider !== providerEnum.Marvel &&
@@ -280,8 +203,9 @@ export function HeroCard({
                       className="gap-1.5"
                     >
                       <BookOpen className="h-4 w-4" />
-                      {hasFile ? t('mkread') : t('noFile')}
+                      {playLabel ?? (hasFile ? t('mkread') : t('noFile'))}
                     </Button>
+                    {extraActions}
                     <Separator orientation="vertical" className="h-6" />
                     <ActionButton
                       type="done"
@@ -290,13 +214,15 @@ export function HeroCard({
                       unsettext={t('mkread')}
                       settext={t('READ')}
                     />
-                    <ActionButton
-                      type="doing"
-                      status={book.reading}
-                      onClick={onStatusReading}
-                      unsettext={t('mkreading')}
-                      settext={t('READING')}
-                    />
+                    {onStatusReading && (
+                      <ActionButton
+                        type="doing"
+                        status={book.reading}
+                        onClick={onStatusReading}
+                        unsettext={t('mkreading')}
+                        settext={t('READING')}
+                      />
+                    )}
                     <ActionButton
                       type="todo"
                       status={book.unread}
@@ -333,96 +259,107 @@ export function HeroCard({
                   </>
                 )}
 
-                <div className="flex items-center gap-1 rounded-md border border-border bg-muted/40 p-1 w-fit">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={onEditClick}
-                    className="gap-1.5 h-8 px-2.5"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline text-xs">
-                      {t('EDIT')}
-                    </span>
-                  </Button>
+                {!remote && (
+                  <div className="flex items-center gap-1 rounded-md border border-border bg-muted/40 p-1 w-fit">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={onEditClick}
+                      className="gap-1.5 h-8 px-2.5"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline text-xs">
+                        {t('EDIT')}
+                      </span>
+                    </Button>
 
-                  <Separator orientation="vertical" className="h-5" />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={async () => {
-                      try {
-                        await openPath(TheBook.path);
-                      } catch (error) {
-                        console.error(error);
-                        ToasterHandler(t('errorOpeningFolder'), 'error');
-                      }
-                    }}
-                    className="gap-1.5 h-8 px-2.5"
-                  >
-                    <FolderOpen className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline text-xs">
-                      {t('open-folder')}
-                    </span>
-                  </Button>
+                    <Separator orientation="vertical" className="h-5" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await openPath(TheBook.path);
+                        } catch (error) {
+                          console.error(error);
+                          ToasterHandler(t('errorOpeningFolder'), 'error');
+                        }
+                      }}
+                      className="gap-1.5 h-8 px-2.5"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline text-xs">
+                        {t('open-folder')}
+                      </span>
+                    </Button>
 
-                  {provider !== providerEnum.MANUAL && !isNaN(provider) && (
-                    <>
-                      <Separator orientation="vertical" className="h-5" />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={onRefreshMeta}
-                        className="gap-1.5 h-8 px-2.5"
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline text-xs">
-                          {t('refreshMetadata')}
-                        </span>
-                      </Button>
-                    </>
-                  )}
-
-                  {provider !== providerEnum.MANUAL && !isNaN(provider) && (
-                    <>
-                      <Separator orientation="vertical" className="h-5" />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={onRematchClick}
-                        className="gap-1.5 h-8 px-2.5"
-                      >
-                        <SearchCheck className="h-3.5 w-3.5" />
-                        <span className="hidden sm:inline text-xs">
-                          {t('rematch')}
-                        </span>
-                      </Button>
-                    </>
-                  )}
-
-                  {(provider === providerEnum.MANUAL || isNaN(provider)) &&
-                    onDelete && (
+                    {provider !== providerEnum.MANUAL && !isNaN(provider) && (
                       <>
                         <Separator orientation="vertical" className="h-5" />
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="gap-1.5 h-8 px-2.5 text-destructive hover:text-destructive hover:bg-destructive/10"
-                          onClick={onDelete}
+                          onClick={onRefreshMeta}
+                          className="gap-1.5 h-8 px-2.5"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <RefreshCw className="h-3.5 w-3.5" />
                           <span className="hidden sm:inline text-xs">
-                            {t('DELETE')}
+                            {t('refreshMetadata')}
                           </span>
                         </Button>
                       </>
                     )}
-                </div>
+
+                    {provider !== providerEnum.MANUAL && !isNaN(provider) && (
+                      <>
+                        <Separator orientation="vertical" className="h-5" />
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={onRematchClick}
+                          className="gap-1.5 h-8 px-2.5"
+                        >
+                          <SearchCheck className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline text-xs">
+                            {t('rematch')}
+                          </span>
+                        </Button>
+                      </>
+                    )}
+
+                    {(provider === providerEnum.MANUAL || isNaN(provider)) &&
+                      onDelete && (
+                        <>
+                          <Separator orientation="vertical" className="h-5" />
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="gap-1.5 h-8 px-2.5 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={onDelete}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline text-xs">
+                              {t('DELETE')}
+                            </span>
+                          </Button>
+                        </>
+                      )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
         </CardContent>
       </Card>
     </>
+  );
+}
+
+export function HeroCard(props: HeroCardProps) {
+  const mobile = useMobileLayout();
+  return mobile ? (
+    <MobileHeroCard {...props} />
+  ) : (
+    <DesktopHeroCard {...props} />
   );
 }

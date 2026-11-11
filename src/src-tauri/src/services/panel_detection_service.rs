@@ -1,13 +1,21 @@
+#![cfg_attr(not(all(feature = "ai", desktop)), allow(dead_code))]
+
+#[cfg(all(feature = "ai", desktop))]
 use image::{imageops::FilterType, GenericImageView, Pixel};
-use ndarray::{ArrayView, Axis};
+use ndarray::Axis;
+#[cfg(all(feature = "ai", desktop))]
+use ndarray::ArrayView;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
+#[cfg(all(feature = "ai", desktop))]
+use std::sync::OnceLock;
+#[cfg(all(feature = "ai", desktop))]
 use tracing::info;
 
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 use candle_core::{Device, Tensor};
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 use candle_onnx::onnx::ModelProto;
 
 const FRAME_CLASS_INDEX: usize = 2;
@@ -28,7 +36,7 @@ pub enum ReadingDirection {
     RTL,
 }
 
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 struct ComputeModel {
     proto: ModelProto,
 
@@ -36,28 +44,27 @@ struct ComputeModel {
     device: Device,
 }
 
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 static MODEL: OnceLock<Mutex<ComputeModel>> = OnceLock::new();
 
 lazy_static::lazy_static! {
     static ref PANEL_CACHE: Mutex<HashMap<String, Vec<PanelRect>>> = Mutex::new(HashMap::new());
 }
 
-#[cfg(feature = "ai")]
-fn eval_graph(
-    model: &ComputeModel,
+#[cfg(all(feature = "ai", desktop))]
+pub fn eval_onnx_graph(
+    proto: &ModelProto,
+    initializers: &HashMap<String, Tensor>,
+    device: &Device,
     initial_inputs: std::collections::HashMap<String, Tensor>,
 ) -> candle_core::Result<std::collections::HashMap<String, Tensor>> {
     use candle_onnx::onnx::NodeProto;
 
-    let graph = model
-        .proto
+    let graph = proto
         .graph
         .as_ref()
         .ok_or_else(|| candle_core::Error::Msg("model has no graph".to_string()))?;
-    let device = &model.device;
-
-    let mut values: std::collections::HashMap<String, Tensor> = model.initializers.clone();
+    let mut values: std::collections::HashMap<String, Tensor> = initializers.clone();
     values.extend(initial_inputs);
 
     fn run_one(
@@ -285,12 +292,12 @@ fn eval_graph(
         .collect()
 }
 
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 pub fn init_model(model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     let proto = candle_onnx::read_file(model_path)?;
 
     #[cfg(target_os = "macos")]
-    let device = Device::new_metal(0).unwrap_or_else(|_| {
+    let device = std::panic::catch_unwind(|| Device::new_metal(0)).ok().and_then(|result| result.ok()).unwrap_or_else(|| {
         info!("Metal unavailable, falling back to CPU.");
         Device::Cpu
     });
@@ -339,12 +346,12 @@ pub fn init_model(model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-#[cfg(not(feature = "ai"))]
+#[cfg(not(all(feature = "ai", desktop)))]
 pub fn init_model(_model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Err("AI support disabled at compile time (feature \"ai\").".into())
 }
 
-#[cfg(feature = "ai")]
+#[cfg(all(feature = "ai", desktop))]
 pub fn detect_panels(
     image_bytes: &[u8],
     reading_direction: ReadingDirection,
@@ -391,7 +398,8 @@ pub fn detect_panels(
     let mut inputs = std::collections::HashMap::new();
     inputs.insert(input_name, input_tensor);
 
-    let outputs = eval_graph(&m, inputs).map_err(|e| format!("Inference failed: {}", e))?;
+    let outputs = eval_onnx_graph(&m.proto, &m.initializers, &m.device, inputs)
+        .map_err(|e| format!("Inference failed: {}", e))?;
 
     let output_name = graph
         .output
@@ -424,7 +432,7 @@ pub fn detect_panels(
     Ok(panels)
 }
 
-#[cfg(not(feature = "ai"))]
+#[cfg(not(all(feature = "ai", desktop)))]
 pub fn detect_panels(
     _image_bytes: &[u8],
     _reading_direction: ReadingDirection,

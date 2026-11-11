@@ -23,6 +23,7 @@ import {
   DisplayCharacter,
 } from '@/interfaces/IDisplayBook.ts';
 import type { DisplaySeries } from '@/interfaces/IDisplayBook.ts';
+import { jellyfinRef, type JellyfinSource } from '@/API/jellyfinLibrary.ts';
 
 export type SortField = 'name' | 'note' | 'date' | 'favorite' | 'trending';
 export type SortOrder = 'asc' | 'desc';
@@ -39,6 +40,9 @@ export interface SearchFilterState {
   order: SortOrder;
   readingStatus: ReadingStatusFilter;
   favoriteOnly: boolean;
+  source: 'all' | 'local' | 'jellyfin';
+  serverId: string;
+  libraryId: string;
 }
 
 export const defaultFilterState: SearchFilterState = {
@@ -47,6 +51,9 @@ export const defaultFilterState: SearchFilterState = {
   order: 'asc',
   readingStatus: { read: false, reading: false, unread: false },
   favoriteOnly: false,
+  source: 'all',
+  serverId: '',
+  libraryId: '',
 };
 
 type Filterable = DisplayBook | DisplaySeries;
@@ -82,7 +89,16 @@ function matchesFilters(item: Filterable, filters: SearchFilterState): boolean {
     if (!pass) return false;
   }
 
-  return !(filters.favoriteOnly && !item.favorite);
+  if (filters.favoriteOnly && !item.favorite) return false;
+
+  const ref = jellyfinRef(item);
+  if (filters.source === 'local' && ref) return false;
+  if (filters.source === 'jellyfin') {
+    if (!ref) return false;
+    if (filters.serverId && ref.serverId !== filters.serverId) return false;
+    if (filters.libraryId && ref.libraryId !== filters.libraryId) return false;
+  }
+  return true;
 }
 
 function compareItems(
@@ -137,22 +153,190 @@ export function applySearchFilterSort<T extends Filterable>(
     .sort((a, b) => compareItems(a, b, state.sort, state.order));
 }
 
-function activeFilterCount(state: SearchFilterState): number {
+export function activeFilterCount(state: SearchFilterState): number {
   let count = 0;
   const rs = state.readingStatus;
   if (rs.read) count++;
   if (rs.reading) count++;
   if (rs.unread) count++;
   if (state.favoriteOnly) count++;
+  if (state.source !== 'all') count++;
+  if (state.serverId) count++;
+  if (state.libraryId) count++;
   return count;
 }
 
 interface SearchFilterBarProps {
   state: SearchFilterState;
   onChange: (next: SearchFilterState) => void;
+  totalCount: number;
+  filteredCount: number;
+  jellyfinSources?: JellyfinSource[];
 }
 
-function SearchFilterBar({ state, onChange }: SearchFilterBarProps) {
+const ALL = '__all__';
+
+/** Status / source / favourite filters; used in a popover on desktop and a drawer on phones. */
+export function FilterPanel({
+  state,
+  onChange,
+  jellyfinSources = [],
+}: {
+  state: SearchFilterState;
+  onChange: (next: SearchFilterState) => void;
+  jellyfinSources?: JellyfinSource[];
+}) {
+  const { t } = useTranslation();
+  const set = <K extends keyof SearchFilterState>(
+    key: K,
+    value: SearchFilterState[K]
+  ) => onChange({ ...state, [key]: value });
+  const selectedSource = jellyfinSources.find(
+    (source) => source.server.id === state.serverId
+  );
+  const libraryChoices = (
+    selectedSource ? [selectedSource] : jellyfinSources
+  ).flatMap((source) =>
+    source.libraries
+      .filter((library) => !library.hidden)
+      .map((library) => ({
+        ...library,
+        label:
+          jellyfinSources.length > 1 && !selectedSource
+            ? `${library.name} (${source.server.name})`
+            : library.name,
+      }))
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t('status')}
+        </p>
+        {(['read', 'reading', 'unread'] as const).map((key) => (
+          <label key={key} className="flex items-center gap-2 cursor-pointer">
+            <Checkbox
+              checked={state.readingStatus[key]}
+              onCheckedChange={(v) =>
+                set('readingStatus', {
+                  ...state.readingStatus,
+                  [key]: !!v,
+                })
+              }
+            />
+            <Label className="cursor-pointer text-sm">
+              {t(
+                key === 'read'
+                  ? 'mkread'
+                  : key === 'reading'
+                    ? 'mkreading'
+                    : 'mkunread'
+              )}
+            </Label>
+          </label>
+        ))}
+      </div>
+
+      {jellyfinSources.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted-foreground">
+            {t('filter_source')}
+          </p>
+          <Select
+            value={state.source}
+            onValueChange={(v) =>
+              onChange({
+                ...state,
+                source: v as SearchFilterState['source'],
+                serverId: '',
+                libraryId: '',
+              })
+            }
+          >
+            <SelectTrigger size="sm" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{t('filter_source_all')}</SelectItem>
+              <SelectItem value="local">{t('filter_source_local')}</SelectItem>
+              <SelectItem value="jellyfin">Jellyfin</SelectItem>
+            </SelectContent>
+          </Select>
+
+          {state.source === 'jellyfin' && (
+            <>
+              {jellyfinSources.length > 1 && (
+                <Select
+                  value={state.serverId || ALL}
+                  onValueChange={(v) =>
+                    onChange({
+                      ...state,
+                      serverId: v === ALL ? '' : v,
+                      libraryId: '',
+                    })
+                  }
+                >
+                  <SelectTrigger size="sm" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL}>
+                      {t('filter_all_servers')}
+                    </SelectItem>
+                    {jellyfinSources.map((source) => (
+                      <SelectItem
+                        key={source.server.id}
+                        value={source.server.id}
+                      >
+                        {source.server.name} · {source.server.user_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+              <Select
+                value={state.libraryId || ALL}
+                onValueChange={(v) => set('libraryId', v === ALL ? '' : v)}
+              >
+                <SelectTrigger size="sm" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL}>
+                    {t('filter_all_libraries')}
+                  </SelectItem>
+                  {libraryChoices.map((library) => (
+                    <SelectItem key={library.id} value={library.id}>
+                      {library.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </>
+          )}
+        </div>
+      )}
+
+      <label className="flex items-center gap-2 cursor-pointer">
+        <Checkbox
+          checked={state.favoriteOnly}
+          onCheckedChange={(v) => set('favoriteOnly', !!v)}
+        />
+        <Star className="h-3.5 w-3.5 text-yellow-500" />
+        <Label className="cursor-pointer text-sm">{t('favorite')}</Label>
+      </label>
+    </div>
+  );
+}
+
+function SearchFilterBar({
+  state,
+  onChange,
+  totalCount,
+  filteredCount,
+  jellyfinSources = [],
+}: SearchFilterBarProps) {
   const { t } = useTranslation();
 
   const set = <K extends keyof SearchFilterState>(
@@ -161,7 +345,6 @@ function SearchFilterBar({ state, onChange }: SearchFilterBarProps) {
   ) => onChange({ ...state, [key]: value });
 
   const filterCount = activeFilterCount(state);
-
   const hasAnyFilter =
     state.query !== '' ||
     filterCount > 0 ||
@@ -204,46 +387,12 @@ function SearchFilterBar({ state, onChange }: SearchFilterBarProps) {
           </Button>
         </PopoverTrigger>
 
-        <PopoverContent align="start" className="w-56 space-y-4">
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-muted-foreground">
-              {t('status')}
-            </p>
-            {(['read', 'reading', 'unread'] as const).map((key) => (
-              <label
-                key={key}
-                className="flex items-center gap-2 cursor-pointer"
-              >
-                <Checkbox
-                  checked={state.readingStatus[key]}
-                  onCheckedChange={(v) =>
-                    set('readingStatus', {
-                      ...state.readingStatus,
-                      [key]: !!v,
-                    })
-                  }
-                />
-                <Label className="cursor-pointer text-sm">
-                  {t(
-                    key === 'read'
-                      ? 'mkread'
-                      : key === 'reading'
-                        ? 'mkreading'
-                        : 'mkunread'
-                  )}
-                </Label>
-              </label>
-            ))}
-          </div>
-
-          <label className="flex items-center gap-2 cursor-pointer">
-            <Checkbox
-              checked={state.favoriteOnly}
-              onCheckedChange={(v) => set('favoriteOnly', !!v)}
-            />
-            <Star className="h-3.5 w-3.5 text-yellow-500" />
-            <Label className="cursor-pointer text-sm">{t('favorite')}</Label>
-          </label>
+        <PopoverContent align="start" className="w-56">
+          <FilterPanel
+            state={state}
+            onChange={onChange}
+            jellyfinSources={jellyfinSources}
+          />
         </PopoverContent>
       </Popover>
 
@@ -288,6 +437,12 @@ function SearchFilterBar({ state, onChange }: SearchFilterBarProps) {
           {t('reset')}
         </Button>
       )}
+
+      <span className="ml-auto text-sm text-muted-foreground whitespace-nowrap">
+        {filteredCount === totalCount
+          ? t('totalCount', { count: totalCount })
+          : t('filteredCount', { filtered: filteredCount, count: totalCount })}
+      </span>
     </div>
   );
 }

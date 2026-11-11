@@ -1,3 +1,4 @@
+// Database-related Tauri commands — now using SurrealDB
 use crate::commands::state::AppState;
 use crate::models::{build_field_schema, DisplayBook, DisplaySeries, FieldSchema, SeriesRecord};
 use crate::providers::provider_trait::Provider;
@@ -27,23 +28,17 @@ async fn get_repo(state: &State<'_, AppState>) -> Result<SurrealRepo, String> {
     result
 }
 
+/// Get all books as display-ready objects.
 #[tauri::command]
 pub async fn get_all_books(state: State<'_, AppState>) -> Result<Vec<DisplayBook>, String> {
     let repo = get_repo(&state).await?;
-    let books = repo.get_all_display_books().await.map_err(|e| {
+    repo.get_all_display_books().await.map_err(|e| {
         error!("Error getting all books: {}", e);
         format!("Error getting all books: {}", e)
-    })?;
-    info!("[get_all_books] returning {} books", books.len());
-    for b in &books {
-        info!(
-            "[get_all_books] id={:?} title={:?} path={:?} read={} reading={}",
-            b.id, b.title, b.path, b.read, b.reading
-        );
-    }
-    Ok(books)
+    })
 }
 
+/// Get a single book by its SurrealDB ID.
 #[tauri::command]
 pub async fn get_book_by_id(
     state: State<'_, AppState>,
@@ -58,6 +53,7 @@ pub async fn get_book_by_id(
     Ok(DisplayBook::from(book))
 }
 
+/// Search books by title.
 #[tauri::command]
 pub async fn search_books(
     state: State<'_, AppState>,
@@ -71,6 +67,7 @@ pub async fn search_books(
     Ok(books.into_iter().map(DisplayBook::from).collect())
 }
 
+/// Get books in a series.
 #[tauri::command]
 pub async fn get_books_by_series(
     state: State<'_, AppState>,
@@ -135,6 +132,7 @@ pub async fn get_books_by_series(
     Ok(Vec::new())
 }
 
+/// Get books by path (folder).
 #[tauri::command]
 pub async fn get_books_by_path(
     state: State<'_, AppState>,
@@ -150,6 +148,7 @@ pub async fn get_books_by_path(
     Ok(books.into_iter().map(DisplayBook::from).collect())
 }
 
+/// Delete a book by ID.
 #[tauri::command]
 pub async fn delete_book(state: State<'_, AppState>, book_id: String) -> Result<(), String> {
     let repo = get_repo(&state).await?;
@@ -165,6 +164,7 @@ pub struct UpdateBookStatusPayload {
     pub title: String,
 }
 
+/// Update reading status for all books with a given title.
 #[tauri::command]
 pub async fn update_book_status_all(
     state: State<'_, AppState>,
@@ -193,6 +193,7 @@ pub async fn update_book_status_all(
     Ok(())
 }
 
+/// Update reading status for a single book by ID.
 #[tauri::command]
 pub async fn update_book_status_one(
     state: State<'_, AppState>,
@@ -211,6 +212,7 @@ pub async fn update_book_status_one(
         .map_err(|e| format!("{}", e))
 }
 
+/// Update specific fields on a book or series.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct UpdateFieldsPayload {
     pub item_type: String,
@@ -237,6 +239,7 @@ pub async fn update_fields(
     }
 }
 
+/// Toggle favorite status for a book.
 #[tauri::command]
 pub async fn toggle_favorite(
     state: State<'_, AppState>,
@@ -277,6 +280,7 @@ pub async fn toggle_favorite(
     }
 }
 
+/// Update the user rating (note) for a book or series.
 #[tauri::command]
 pub async fn update_rating(
     state: State<'_, AppState>,
@@ -300,6 +304,7 @@ pub async fn update_rating(
     }
 }
 
+/// Get all series as display-ready objects (with computed read counts).
 #[tauri::command]
 pub async fn get_all_series(state: State<'_, AppState>) -> Result<Vec<DisplaySeries>, String> {
     let repo = get_repo(&state).await?;
@@ -309,6 +314,7 @@ pub async fn get_all_series(state: State<'_, AppState>) -> Result<Vec<DisplaySer
     })
 }
 
+/// Get a single series by ID.
 #[tauri::command]
 pub async fn get_series_by_id(
     state: State<'_, AppState>,
@@ -331,6 +337,7 @@ pub async fn get_series_by_id(
     Ok(series.into_display(book_count, read_count))
 }
 
+/// Delete a series (and all its books) by ID.
 #[tauri::command]
 pub async fn delete_series(state: State<'_, AppState>, series_id: String) -> Result<(), String> {
     let repo = get_repo(&state).await?;
@@ -340,22 +347,27 @@ pub async fn delete_series(state: State<'_, AppState>, series_id: String) -> Res
     })
 }
 
+/// Create a new scan path.
 #[tauri::command]
 pub async fn create_scan_path(
     state: State<'_, AppState>,
     name: String,
     path: String,
+    local_only: bool,
 ) -> Result<(), String> {
     info!(
-        "[create_scan_path] called with name='{}', path='{}'",
-        name, path
+        "[create_scan_path] called with name='{}', path='{}', local_only={}",
+        name, path, local_only
     );
     let repo = get_repo(&state).await?;
     info!("[create_scan_path] got repo, calling repo.create_scan_path");
-    let result = repo.create_scan_path(&name, &path).await.map_err(|e| {
-        error!("[create_scan_path] repo.create_scan_path FAILED: {}", e);
-        format!("{}", e)
-    });
+    let result = repo
+        .create_scan_path(&name, &path, local_only)
+        .await
+        .map_err(|e| {
+            error!("[create_scan_path] repo.create_scan_path FAILED: {}", e);
+            format!("{}", e)
+        });
     info!("[create_scan_path] result ok={}", result.is_ok());
 
     match repo.get_all_scan_paths().await {
@@ -373,6 +385,7 @@ pub async fn create_scan_path(
     result
 }
 
+/// Get all scan paths.
 #[tauri::command]
 pub async fn get_all_scan_paths(state: State<'_, AppState>) -> Result<Vec<Value>, String> {
     info!("[get_all_scan_paths] called");
@@ -392,6 +405,7 @@ pub async fn get_all_scan_paths(state: State<'_, AppState>) -> Result<Vec<Value>
         .collect())
 }
 
+/// Delete a scan path.
 #[tauri::command]
 pub async fn delete_scan_path(
     state: State<'_, AppState>,
@@ -410,19 +424,21 @@ pub async fn delete_scan_path(
     Ok(())
 }
 
+/// Update an existing scan path (name, path, and local-only flag).
 #[tauri::command]
 pub async fn update_scan_path(
     state: State<'_, AppState>,
     scan_path_id: String,
     name: String,
     path: String,
+    local_only: bool,
 ) -> Result<(), String> {
     info!(
-        "[update_scan_path] id='{}', name='{}', path='{}'",
-        scan_path_id, name, path
+        "[update_scan_path] id='{}', name='{}', path='{}', local_only={}",
+        scan_path_id, name, path, local_only
     );
     let repo = get_repo(&state).await?;
-    repo.update_scan_path(&scan_path_id, &name, &path)
+    repo.update_scan_path(&scan_path_id, &name, &path, local_only)
         .await
         .map_err(|e| {
             error!("[update_scan_path] Error: {}", e);
@@ -432,6 +448,7 @@ pub async fn update_scan_path(
     Ok(())
 }
 
+/// Create a new manual book from form fields.
 #[tauri::command]
 pub async fn create_manual_book(
     state: State<'_, AppState>,
@@ -491,6 +508,7 @@ pub async fn create_manual_book(
     Ok(DisplayBook::from(created))
 }
 
+/// Create a new manual series from form fields.
 #[tauri::command]
 pub async fn create_manual_series(
     state: State<'_, AppState>,
@@ -552,6 +570,7 @@ pub async fn insert_new_book_by_provider(
         marvel_private_key: creds_lock.marvel_private_key.clone(),
         google_books_api_key: creds_lock.google_books_api_key.clone(),
         open_library_api_key: creds_lock.open_library_api_key.clone(),
+        metron_api_key: creds_lock.metron_api_key.clone(),
         metron_username: creds_lock.metron_username.clone(),
         metron_password: creds_lock.metron_password.clone(),
     };
@@ -680,7 +699,6 @@ fn calculate_series_match_score(search_name: &str, candidate_title: &str) -> f64
 
 async fn scan_books_in_folder(folder_path: &str, series: &SeriesRecord, repo: &SurrealRepo) {
     use crate::models::book::BookRecord;
-    use crate::utils::VALID_BOOK_EXTENSION;
 
     let entries = match std::fs::read_dir(folder_path) {
         Ok(e) => e,
@@ -719,55 +737,11 @@ async fn scan_books_in_folder(folder_path: &str, series: &SeriesRecord, repo: &S
             .unwrap_or("Unknown")
             .to_string();
 
-        let is_valid_book = if is_file {
-            let extension = match entry_path.extension().and_then(|e| e.to_str()) {
-                Some(ext) => ext.to_lowercase(),
-                None => {
-                    continue;
-                }
-            };
-
-            VALID_BOOK_EXTENSION
-                .iter()
-                .any(|valid| valid.eq_ignore_ascii_case(&extension))
-        } else if is_dir {
-            use crate::utils::VALID_IMAGE_EXTENSION;
-            let has_images = match std::fs::read_dir(&entry_path) {
-                Ok(dir_entries) => dir_entries
-                    .flatten()
-                    .filter(|e| e.path().is_file())
-                    .any(|e| {
-                        e.path()
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| {
-                                VALID_IMAGE_EXTENSION
-                                    .iter()
-                                    .any(|v| v.eq_ignore_ascii_case(ext))
-                            })
-                            .unwrap_or(false)
-                    }),
-                Err(_) => false,
-            };
-
-            if has_images {
-                debug!(
-                    "[scan_books_in_folder] Found folder-based book: {}",
-                    file_name
-                );
-            } else {
-                debug!(
-                    "[scan_books_in_folder] Skipping folder (no images): {}",
-                    file_name
-                );
-            }
-
-            has_images
-        } else {
-            false
-        };
-
-        if !is_valid_book {
+        if !crate::utils::is_valid_book_entry(&entry_path) {
+            debug!(
+                "[scan_books_in_folder] Skipping non-book entry: {}",
+                file_name
+            );
             continue;
         }
 
@@ -784,24 +758,32 @@ async fn scan_books_in_folder(folder_path: &str, series: &SeriesRecord, repo: &S
             _ => {}
         }
 
+        let local = crate::services::local_metadata_service::extract_local_metadata(&entry_path);
+
         let book = BookRecord {
             id: None,
             external_id: format!("manual_book_{}", rand::random::<u32>()),
             provider_id: series.provider_id,
             provider_name: series.provider_name.clone(),
             series_id: Some(series_id.to_string()),
-            title: file_name.clone(),
-            issue_number: issue_number.map(|n| n.to_string()),
+            title: local.title.unwrap_or_else(|| file_name.clone()),
+            issue_number: local
+                .issue_number
+                .or_else(|| issue_number.map(|n| n.to_string())),
+            description: local.description,
+            format: local.format,
+            page_count: local.page_count.unwrap_or(0),
             path: file_path,
-            characters: Vec::new(),
-            creators: Vec::new(),
+            characters: local.characters,
+            creators: local.creators,
             ..Default::default()
         };
 
         match repo.create_book(book).await {
-            Ok(_) => {
+            Ok(created) => {
                 books_created += 1;
                 debug!("[scan_books_in_folder] Created book: {}", file_name);
+                extract_and_save_book_cover(&created, &entry_path, repo).await;
             }
             Err(e) => {
                 error!(
@@ -818,15 +800,49 @@ async fn scan_books_in_folder(folder_path: &str, series: &SeriesRecord, repo: &S
     );
 }
 
+async fn extract_and_save_book_cover(
+    book: &crate::models::book::BookRecord,
+    entry_path: &std::path::Path,
+    repo: &SurrealRepo,
+) {
+    let Some(id) = book.id.as_ref() else {
+        return;
+    };
+    let book_path = entry_path.to_string_lossy();
+
+    let Ok(img_data) =
+        crate::services::archive_service::extract_first_image_from_path(&book_path).await
+    else {
+        return;
+    };
+
+    let id_str = id.to_string();
+    let filename = format!("fill_{}", id_str.replace(':', "_"));
+    if let Ok(path) = crate::services::archive_service::save_image_bytes_to_disk(
+        &img_data,
+        &repo.covers_dir,
+        &filename,
+    ) {
+        let mut fields = HashMap::new();
+        fields.insert("cover_url".into(), Value::String(path));
+        if let Err(e) = repo.update_book_fields(&id_str, fields).await {
+            error!(
+                "[scan_books_in_folder] Failed to save cover for book {}: {}",
+                id_str, e
+            );
+        }
+    }
+}
+
 fn extract_issue_number(filename: &str) -> Option<i32> {
     use regex::Regex;
 
     let patterns = [
-        r"#(\d+)",
-        r"\s(\d+)\.",
-        r"\s(\d+)\s",
-        r"v\d+\s#?(\d+)",
-        r"-(\d+)\.",
+        r"#(\d+)",        // Spider-Man #23
+        r"\s(\d+)\.",     // Spider-Man 23.cbz
+        r"\s(\d+)\s",     // Spider-Man 23 (something)
+        r"v\d+\s#?(\d+)", // Spider-Man v2 #23
+        r"-(\d+)\.",      // Spider-Man-23.cbz
     ];
 
     for pattern in &patterns {
@@ -844,6 +860,7 @@ fn extract_issue_number(filename: &str) -> Option<i32> {
     None
 }
 
+/// Scan all library paths and match books to series.
 #[tauri::command]
 pub async fn scan_all_libraries(
     state: State<'_, AppState>,
@@ -855,6 +872,7 @@ pub async fn scan_all_libraries(
     let marvel_pub = creds.marvel_public_key.clone();
     let marvel_priv = creds.marvel_private_key.clone();
     let google_key = creds.google_books_api_key.clone();
+    let metron_key = creds.metron_api_key.clone();
     let metron_user = creds.metron_username.clone();
     let metron_pass = creds.metron_password.clone();
     drop(config);
@@ -872,6 +890,7 @@ pub async fn scan_all_libraries(
         marvel_private_key: marvel_priv,
         google_books_api_key: google_key,
         open_library_api_key: String::new(),
+        metron_api_key: metron_key,
         metron_username: metron_user,
         metron_password: metron_pass,
     };
@@ -905,50 +924,60 @@ pub async fn scan_all_libraries(
                 continue;
             }
 
-            let searchable = crate::providers::searchable_series_providers();
             let mut best: Option<(std::sync::Arc<dyn Provider>, SearchCandidate)> = None;
-            let mut all_candidates = Vec::new();
 
-            debug!("[scan] Searching providers for folder: {}", folder_name);
-            for provider in searchable {
-                if let Ok(mut candidates) = provider.search_series(&folder_name, None, &creds).await
-                {
-                    debug!(
-                        "[scan]   {} returned {} candidates",
-                        provider.kind().name(),
-                        candidates.len()
-                    );
-                    for candidate in &mut candidates {
-                        candidate.confidence_score =
-                            calculate_series_match_score(&folder_name, &candidate.title);
+            if sp.local_only {
+                debug!(
+                    "[scan] Library is local-only, skipping provider search for folder: {}",
+                    folder_name
+                );
+            } else {
+                let searchable = crate::providers::searchable_series_providers();
+                let mut all_candidates = Vec::new();
+
+                debug!("[scan] Searching providers for folder: {}", folder_name);
+                for provider in searchable {
+                    if let Ok(mut candidates) =
+                        provider.search_series(&folder_name, None, &creds).await
+                    {
                         debug!(
-                            "[scan]     '{}' score: {:.3}",
-                            candidate.title, candidate.confidence_score
+                            "[scan]   {} returned {} candidates",
+                            provider.kind().name(),
+                            candidates.len()
+                        );
+                        for candidate in &mut candidates {
+                            candidate.confidence_score =
+                                calculate_series_match_score(&folder_name, &candidate.title);
+                            debug!(
+                                "[scan]     '{}' score: {:.3}",
+                                candidate.title, candidate.confidence_score
+                            );
+                        }
+                        all_candidates.append(&mut candidates);
+                    }
+                }
+
+                if !all_candidates.is_empty() {
+                    all_candidates.sort_by(|a, b| {
+                        b.confidence_score.partial_cmp(&a.confidence_score).unwrap()
+                    });
+                    let top = &all_candidates[0];
+                    if top.confidence_score > 0.3 {
+                        debug!(
+                            "[scan] MATCH: '{}' from {} (score: {:.3})",
+                            top.title,
+                            top.provider_id.name(),
+                            top.confidence_score
+                        );
+                        if let Some(provider) = get_provider(top.provider_id) {
+                            best = Some((provider, top.clone()));
+                        }
+                    } else {
+                        debug!(
+                            "[scan] NO MATCH: Best score {:.3} < threshold 0.3",
+                            top.confidence_score
                         );
                     }
-                    all_candidates.append(&mut candidates);
-                }
-            }
-
-            if !all_candidates.is_empty() {
-                all_candidates
-                    .sort_by(|a, b| b.confidence_score.partial_cmp(&a.confidence_score).unwrap());
-                let top = &all_candidates[0];
-                if top.confidence_score > 0.3 {
-                    debug!(
-                        "[scan] MATCH: '{}' from {} (score: {:.3})",
-                        top.title,
-                        top.provider_id.name(),
-                        top.confidence_score
-                    );
-                    if let Some(provider) = get_provider(top.provider_id) {
-                        best = Some((provider, top.clone()));
-                    }
-                } else {
-                    debug!(
-                        "[scan] NO MATCH: Best score {:.3} < threshold 0.3",
-                        top.confidence_score
-                    );
                 }
             }
 
@@ -973,18 +1002,29 @@ pub async fn scan_all_libraries(
                     Err(e) => error!("Failed to build series record {}: {}", folder_name, e),
                 }
             } else {
+                let local = crate::services::local_metadata_service::extract_local_series_metadata(
+                    &entry_path,
+                );
                 let record = SeriesRecord {
                     external_id: format!("manual_{}", rand::random::<u32>()),
                     provider_id: 0,
                     provider_name: "Manual".into(),
-                    title: folder_name.clone(),
+                    title: local.series_title.unwrap_or_else(|| folder_name.clone()),
+                    description: local.description,
+                    genres: local.genres,
+                    start_date: local.year,
                     path: folder_path,
                     ..Default::default()
                 };
-                if let Err(e) = repo.create_series(record).await {
-                    error!("Failed to insert manual series {}: {}", folder_name, e);
-                } else {
-                    added_count += 1;
+                match repo.create_series(record).await {
+                    Ok(created) => {
+                        added_count += 1;
+                        if sp.local_only {
+                            let book_folder = entry_path.to_string_lossy().to_string();
+                            scan_books_in_folder(&book_folder, &created, &repo).await;
+                        }
+                    }
+                    Err(e) => error!("Failed to insert manual series {}: {}", folder_name, e),
                 }
             }
         }
@@ -996,6 +1036,7 @@ pub async fn scan_all_libraries(
     }))
 }
 
+/// Export the entire database as JSON for backup.
 #[tauri::command]
 pub async fn export_database(state: State<'_, AppState>) -> Result<Value, String> {
     let repo = get_repo(&state).await?;

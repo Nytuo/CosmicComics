@@ -28,6 +28,7 @@ async fn get_creds(state: &State<'_, AppState>) -> ApiCredentials {
         marvel_private_key: creds_lock.marvel_private_key.clone(),
         google_books_api_key: creds_lock.google_books_api_key.clone(),
         open_library_api_key: creds_lock.open_library_api_key.clone(),
+        metron_api_key: creds_lock.metron_api_key.clone(),
         metron_username: creds_lock.metron_username.clone(),
         metron_password: creds_lock.metron_password.clone(),
     }
@@ -219,6 +220,7 @@ pub async fn get_files_and_folders_list(
         .map_err(|e| format!("Error getting files and folders list: {}", e))
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 pub async fn download_book_from_url(
     state: State<'_, AppState>,

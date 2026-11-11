@@ -1,3 +1,4 @@
+// Settings-related Tauri commands
 use crate::commands::state::AppState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +39,20 @@ fn all_credential_definitions() -> Vec<CredentialDefinition> {
             description: "Google Books API key (console.cloud.google.com)".into(),
             is_secret: true,
             provider: "Google Books".into(),
+        },
+        CredentialDefinition {
+            key: "comicvine_api_key".into(),
+            label: "ComicVine API Key".into(),
+            description: "Used by the library organizer to match comic volumes".into(),
+            is_secret: true,
+            provider: "ComicVine".into(),
+        },
+        CredentialDefinition {
+            key: "metron_api_key".into(),
+            label: "Metron API Token".into(),
+            description: "API token generated from your metron.cloud account page — takes precedence over username/password when set".into(),
+            is_secret: true,
+            provider: "Metron".into(),
         },
         CredentialDefinition {
             key: "metron_username".into(),
@@ -81,20 +96,6 @@ fn all_credential_definitions() -> Vec<CredentialDefinition> {
             is_secret: true,
             provider: "MangaDex".into(),
         },
-        CredentialDefinition {
-            key: "confero_email".into(),
-            label: "Email".into(),
-            description: "Your Confero account email".into(),
-            is_secret: false,
-            provider: "Confero Sync".into(),
-        },
-        CredentialDefinition {
-            key: "confero_password".into(),
-            label: "Password".into(),
-            description: "Your Confero account password".into(),
-            is_secret: true,
-            provider: "Confero Sync".into(),
-        },
     ]
 }
 
@@ -128,6 +129,7 @@ pub async fn load_credentials_into_state(state: &AppState) -> Result<(), String>
             "marvel_private_key" => creds.marvel_private_key = value.clone(),
             "google_books_api_key" => creds.google_books_api_key = value.clone(),
             "open_library_api_key" => creds.open_library_api_key = value.clone(),
+            "metron_api_key" => creds.metron_api_key = value.clone(),
             "metron_username" => creds.metron_username = value.clone(),
             "metron_password" => creds.metron_password = value.clone(),
             "mangadex_client_id" => creds.mangadex_client_id = value.clone(),
@@ -200,6 +202,7 @@ pub async fn save_api_credentials(
             "marvel_private_key" => creds.marvel_private_key = value.clone(),
             "google_books_api_key" => creds.google_books_api_key = value.clone(),
             "open_library_api_key" => creds.open_library_api_key = value.clone(),
+            "metron_api_key" => creds.metron_api_key = value.clone(),
             "metron_username" => creds.metron_username = value.clone(),
             "metron_password" => creds.metron_password = value.clone(),
             "mangadex_client_id" => creds.mangadex_client_id = value.clone(),

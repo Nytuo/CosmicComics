@@ -1,4 +1,5 @@
 mod commands;
+#[cfg(desktop)]
 mod downloaders;
 pub mod models;
 pub mod providers;
@@ -7,9 +8,12 @@ pub mod services;
 pub mod utils;
 
 use commands::state::AppState;
+#[cfg(all(feature = "ai", desktop))]
 use services::panel_detection_service;
 use std::{env, fs, path::PathBuf};
-use tauri::{Emitter, Manager};
+#[cfg(desktop)]
+use tauri::Emitter;
+use tauri::Manager;
 use tracing_subscriber::fmt::time::ChronoLocal;
 
 fn setup_directories(base_path: &str) {
@@ -28,10 +32,39 @@ pub fn run() {
         .with_thread_names(false)
         .init();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    // Must come first: a second launch (double click on a book while the app
+    // is open) hands its arguments to this instance and quits.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        match commands::open_file::from_args(&args, std::path::Path::new(&cwd)) {
+            Some(path) => commands::open_file::open(app, &path),
+            None => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        }
+    }));
+
+    let builder = builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_fs::init());
+
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    builder
+        .register_asynchronous_uri_scheme_protocol("jfimg", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(commands::jellyfin::serve_cover(&app, &uri).await);
+            });
+        })
         .setup(move |app| {
             let dev_mode = env::var("DEV_MODE").unwrap_or_else(|_| "false".to_string());
             let base_path: String = if dev_mode == "true" {
@@ -52,6 +85,7 @@ pub fn run() {
             };
 
             setup_directories(&base_path);
+            commands::analytics::init(app.handle(), &base_path);
 
             let app_state = AppState::new(base_path.clone(), app.handle().clone());
             app.manage(app_state);
@@ -83,7 +117,9 @@ pub fn run() {
                 }
             });
 
+            #[cfg(desktop)]
             let update_handle = app.handle().clone();
+            #[cfg(desktop)]
             tauri::async_runtime::spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(3000)).await;
                 match commands::updater::check_for_update(update_handle.clone()).await {
@@ -96,30 +132,18 @@ pub fn run() {
                 }
             });
 
-            let file_extensions = ["cbz", "cbr", "cbt", "rar", "zip", "7z", "epub", "pdf"];
-            let args: Vec<String> = env::args().collect();
-            for arg in args.iter().skip(1) {
-                let path = std::path::Path::new(arg);
-                if let Some(ext) = path.extension() {
-                    let ext_lower = ext.to_string_lossy().to_lowercase();
-                    if file_extensions.contains(&ext_lower.as_str()) && path.exists() {
-                        let file_path = path.to_string_lossy().to_string();
-                        tracing::info!("Opening file from CLI args: {}", file_path);
-                        let handle = app.handle().clone();
-                        tauri::async_runtime::spawn(async move {
-                            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-                            handle.emit("open-file", file_path).unwrap_or_else(|e| {
-                                tracing::error!("Failed to emit open-file event: {}", e);
-                            });
-                        });
-                        break;
-                    }
-                }
+            #[cfg(desktop)]
+            if let Some(path) = commands::open_file::from_args(
+                &env::args().collect::<Vec<_>>(),
+                &env::current_dir().unwrap_or_default(),
+            ) {
+                commands::open_file::open(app.handle(), &path);
             }
 
-            let model_path = PathBuf::from(&base_path).join("model.onnx");
-            #[cfg(feature = "ai")]
+            #[cfg(all(feature = "ai", desktop))]
             {
+                let model_path = PathBuf::from(&base_path).join("model.onnx");
+                let upscaler_path = PathBuf::from(&base_path).join("upscaler.onnx");
                 if model_path.exists() {
                     let model_path_str = model_path.to_str().unwrap();
                     match panel_detection_service::init_model(model_path_str) {
@@ -132,10 +156,19 @@ pub fn run() {
                         model_path
                     );
                 }
+
+                if upscaler_path.exists() {
+                    let upscaler_path_str = upscaler_path.to_str().unwrap();
+                    match services::upscaler_service::init_upscaler(upscaler_path_str) {
+                        Ok(_) => tracing::info!("AI Upscaler initialized from: {:?}", upscaler_path_str),
+                        Err(e) => tracing::warn!("Failed to init AI Upscaler: {}", e),
+                    }
+                }
             }
 
-            #[cfg(not(feature = "ai"))]
+            #[cfg(not(all(feature = "ai", desktop)))]
             {
+                let model_path = PathBuf::from(&base_path).join("model.onnx");
                 if model_path.exists() {
                     tracing::warn!(
                         "AI Model found at {:?} but application was compiled without AI support.",
@@ -149,23 +182,68 @@ pub fn run() {
                 }
             }
 
-            if services::pdfium_service::exists_in(&base_path) {
-                match services::pdfium_service::init(&base_path) {
-                    Ok(_) => tracing::info!(
-                        "pdfium library initialised from: {:?}",
-                        services::pdfium_service::lib_path_in(&base_path)
-                    ),
-                    Err(e) => tracing::warn!("Failed to init pdfium: {}", e),
+            #[cfg(desktop)]
+            {
+                if services::pdfium_service::exists_in(&base_path) {
+                    match services::pdfium_service::init(&base_path) {
+                        Ok(_) => tracing::info!(
+                            "pdfium library initialised from: {:?}",
+                            services::pdfium_service::lib_path_in(&base_path)
+                        ),
+                        Err(e) => tracing::warn!("Failed to init pdfium: {}", e),
+                    }
+                } else {
+                    tracing::info!(
+                        "pdfium library not found in base_path – will prompt user to download."
+                    );
                 }
-            } else {
-                tracing::info!(
-                    "pdfium library not found in base_path – will prompt user to download."
-                );
             }
 
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            commands::analytics::get_analytics_consent,
+            commands::analytics::set_analytics_consent,
+            commands::stats::stats_record_session,
+            commands::stats::stats_get_overview,
+            commands::stats::stats_clear_history,
+            commands::platform::get_platform_capabilities,
+            commands::platform::import_local_files,
+            commands::jellyfin::jellyfin_discover_server,
+            commands::jellyfin::jellyfin_login,
+            commands::jellyfin::jellyfin_quick_connect_start,
+            commands::jellyfin::jellyfin_quick_connect_poll,
+            commands::jellyfin::jellyfin_list_servers,
+            commands::jellyfin::jellyfin_remove_server,
+            commands::jellyfin::jellyfin_get_views,
+            commands::jellyfin::jellyfin_get_items,
+            commands::jellyfin::jellyfin_get_item,
+            commands::jellyfin::jellyfin_get_resume,
+            commands::jellyfin::jellyfin_set_played,
+            commands::jellyfin::jellyfin_set_favorite,
+            commands::jellyfin::jellyfin_report_progress,
+            commands::jellyfin::jellyfin_report_fraction,
+            commands::jellyfin::jellyfin_prepare_book,
+            commands::jellyfin::jellyfin_clear_cache,
+            commands::jellyfin::jellyfin_refresh_server,
+            commands::open_file::take_pending_open_file,
+            commands::jellyfin::jellyfin_offline_download,
+            commands::jellyfin::jellyfin_offline_list,
+            commands::jellyfin::jellyfin_offline_remove,
+            commands::jellyfin::jellyfin_offline_flush,
+            commands::sync::sync_start,
+            commands::sync::sync_stop,
+            commands::sync::sync_status,
+            commands::sync::sync_set_device_name,
+            commands::sync::sync_peers,
+            commands::sync::sync_probe,
+            commands::sync::sync_pair,
+            commands::sync::sync_forget,
+            commands::sync::sync_run,
+            commands::sync::sync_transfer,
+            commands::sync::streaming_remote_books,
+            commands::sync::streaming_remote_page,
+            commands::sync::streaming_remote_progress,
             commands::profile::download_database,
             commands::profile::refresh_metadata_by_provider,
             commands::collectionner::fill_blank_images,
@@ -177,6 +255,7 @@ pub fn run() {
             commands::collectionner::refresh_metadata,
             commands::collectionner::get_folders_list,
             commands::collectionner::get_files_and_folders_list,
+            #[cfg(desktop)]
             commands::collectionner::download_book_from_url,
             commands::collectionner::list_downloaded_items,
             commands::collectionner::insert_marvel_book_by_name,
@@ -186,6 +265,8 @@ pub fn run() {
             commands::collectionner::insert_metron_book_by_name,
             commands::viewer::update_reading_progress,
             commands::viewer::unzip_book,
+            commands::viewer::begin_book_pages,
+            commands::viewer::save_book_page,
             commands::viewer::list_extracted_images,
             commands::viewer::list_images_in_directory,
             commands::viewer::is_directory,
@@ -230,21 +311,25 @@ pub fn run() {
             commands::settings::save_api_credentials,
             commands::ai_model::check_ai_model,
             commands::ai_model::download_ai_model,
+            #[cfg(desktop)]
+            commands::ai_model::get_ai_models_status,
+            #[cfg(desktop)]
+            commands::ai_model::delete_ai_model,
+            #[cfg(desktop)]
+            commands::ai_model::delete_upscaler_model,
             commands::pdfium::check_pdfium,
             commands::pdfium::get_pdfium_platform_info,
             commands::pdfium::download_pdfium,
+            #[cfg(desktop)]
             commands::updater::check_for_update,
+            #[cfg(desktop)]
             commands::updater::install_update,
+            #[cfg(desktop)]
             commands::updater::open_releases_page,
+            #[cfg(desktop)]
             commands::updater::restart_app,
             commands::common::get_progress,
             commands::common::ping,
-            commands::confero::confero_test_connection,
-            commands::confero::confero_push_books,
-            commands::confero::confero_pull_books,
-            commands::confero::confero_push_series,
-            commands::confero::confero_pull_series,
-            commands::confero::confero_full_sync,
             commands::api::search_anilist,
             commands::api::marvel_search_only,
             commands::api::marvel_get_comics,
@@ -256,96 +341,180 @@ pub fn run() {
             commands::api::metron_search_series,
             commands::api::metron_get_comics,
             commands::api::metron_link_placeholder_to_path,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::open_marvel_unlimited_auth,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::get_marvel_unlimited_cookies,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::close_marvel_unlimited_auth,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::load_saved_marvel_unlimited_cookies,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::clear_saved_marvel_unlimited_cookies,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::has_saved_marvel_unlimited_cookies,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::search_marvel_unlimited_comics,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::search_marvel_unlimited_series,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::get_marvel_series_comics,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::get_marvel_comic_details,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::download_marvel_unlimited_comic,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::save_marvel_images,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::get_marvel_unlimited_download_progress,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::get_marvel_unlimited_new_comics,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::save_new_comics_cache,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::load_new_comics_cache,
+            #[cfg(desktop)]
             downloaders::marvel_unlimited::insert_marvel_unlimited_book_to_db,
+            #[cfg(desktop)]
             downloaders::mangadex::mangadex_authenticate,
+            #[cfg(desktop)]
             downloaders::mangadex::mangadex_refresh_token,
+            #[cfg(desktop)]
             downloaders::mangadex::load_saved_mangadex_tokens,
+            #[cfg(desktop)]
             downloaders::mangadex::clear_saved_mangadex_tokens,
+            #[cfg(desktop)]
             downloaders::mangadex::has_saved_mangadex_tokens,
+            #[cfg(desktop)]
             downloaders::mangadex::search_mangadex_manga,
+            #[cfg(desktop)]
             downloaders::mangadex::get_mangadex_manga_details,
+            #[cfg(desktop)]
             downloaders::mangadex::get_mangadex_chapters,
+            #[cfg(desktop)]
             downloaders::mangadex::download_mangadex_chapter,
+            #[cfg(desktop)]
             downloaders::mangadex::get_mangadex_recently_updated,
+            #[cfg(desktop)]
             downloaders::mangadex::insert_mangadex_book_to_db,
+            #[cfg(desktop)]
             downloaders::getcomics::search_getcomics,
+            #[cfg(desktop)]
             downloaders::getcomics::get_getcomics_latest,
+            #[cfg(desktop)]
             downloaders::getcomics::get_getcomics_detail,
+            #[cfg(desktop)]
             downloaders::getcomics::download_getcomics,
+            #[cfg(desktop)]
             downloaders::getcomics::save_getcomics_latest_cache,
+            #[cfg(desktop)]
             downloaders::getcomics::load_getcomics_latest_cache,
+            #[cfg(desktop)]
             downloaders::getcomics::insert_getcomics_book_to_db,
+            #[cfg(desktop)]
             downloaders::dc_infinite::open_dc_infinite_auth,
+            #[cfg(desktop)]
             downloaders::dc_infinite::get_dc_infinite_cookies,
+            #[cfg(desktop)]
             downloaders::dc_infinite::close_dc_infinite_auth,
+            #[cfg(desktop)]
             downloaders::dc_infinite::load_saved_dc_infinite_cookies,
+            #[cfg(desktop)]
             downloaders::dc_infinite::clear_saved_dc_infinite_cookies,
+            #[cfg(desktop)]
             downloaders::dc_infinite::has_saved_dc_infinite_cookies,
+            #[cfg(desktop)]
             downloaders::dc_infinite::search_dc_infinite_comics,
+            #[cfg(desktop)]
             downloaders::dc_infinite::search_dc_infinite_series,
+            #[cfg(desktop)]
             downloaders::dc_infinite::get_dc_series_comics,
+            #[cfg(desktop)]
             downloaders::dc_infinite::get_dc_comic_details,
+            #[cfg(desktop)]
             downloaders::dc_infinite::download_dc_infinite_comic,
+            #[cfg(desktop)]
             downloaders::dc_infinite::get_dc_infinite_download_progress,
+            #[cfg(desktop)]
             downloaders::dc_infinite::get_dc_infinite_new_comics,
+            #[cfg(desktop)]
             downloaders::dc_infinite::save_dc_new_comics_cache,
+            #[cfg(desktop)]
             downloaders::dc_infinite::load_dc_new_comics_cache,
+            #[cfg(desktop)]
             downloaders::dc_infinite::insert_dc_infinite_book_to_db,
+            #[cfg(desktop)]
             downloaders::viz::open_viz_auth,
+            #[cfg(desktop)]
             downloaders::viz::get_viz_cookies,
+            #[cfg(desktop)]
             downloaders::viz::close_viz_auth,
+            #[cfg(desktop)]
             downloaders::viz::load_saved_viz_cookies,
+            #[cfg(desktop)]
             downloaders::viz::clear_saved_viz_cookies,
+            #[cfg(desktop)]
             downloaders::viz::has_saved_viz_cookies,
+            #[cfg(desktop)]
             downloaders::viz::search_viz_manga,
+            #[cfg(desktop)]
             downloaders::viz::search_viz_series,
+            #[cfg(desktop)]
             downloaders::viz::get_viz_series_chapters,
+            #[cfg(desktop)]
             downloaders::viz::get_viz_chapter_details,
+            #[cfg(desktop)]
             downloaders::viz::download_viz_chapter,
+            #[cfg(desktop)]
             downloaders::viz::get_viz_download_progress,
+            #[cfg(desktop)]
             downloaders::viz::get_viz_latest_chapters,
+            #[cfg(desktop)]
             downloaders::viz::save_viz_latest_cache,
+            #[cfg(desktop)]
             downloaders::viz::load_viz_latest_cache,
+            #[cfg(desktop)]
             downloaders::viz::insert_viz_book_to_db,
+            #[cfg(desktop)]
+            commands::upscaler::check_upscaler_model,
+            #[cfg(desktop)]
+            commands::upscaler::download_upscaler_model,
+            #[cfg(desktop)]
+            commands::upscaler::upscale_page,
+            #[cfg(desktop)]
+            commands::upscaler::clear_upscale_cache,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_start,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_stop,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_status,
+            #[cfg(desktop)]
+            commands::streaming::streaming_server_get_ips,
+            #[cfg(desktop)]
+            commands::organizer::organizer_scan_folder,
+            #[cfg(desktop)]
+            commands::organizer::organizer_apply,
+            #[cfg(desktop)]
+            commands::organizer::organizer_check_disk_space,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Exit) {
+                commands::analytics::on_exit(app);
+            }
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             if let tauri::RunEvent::Opened { urls } = event {
-                let file_extensions = ["cbz", "cbr", "cbt", "rar", "zip", "7z", "epub", "pdf"];
-                for url in urls {
-                    if let Ok(path) = url.to_file_path() {
-                        if let Some(ext) = path.extension() {
-                            let ext_lower = ext.to_string_lossy().to_lowercase();
-                            if file_extensions.contains(&ext_lower.as_str()) {
-                                let file_path = path.to_string_lossy().to_string();
-                                tracing::info!("Opening file from OS event: {}", file_path);
-                                app.emit("open-file", file_path).unwrap_or_else(|e| {
-                                    tracing::error!("Failed to emit open-file event: {}", e);
-                                });
-                            }
-                        }
-                    }
+                if let Some(path) = urls
+                    .iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .find(|p| commands::open_file::openable(p))
+                {
+                    commands::open_file::open(app, &path);
                 }
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             let _ = event;
         });
 }

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { resolveImageUrl } from '@/utils/imageUrl.ts';
 import styles from './card.module.css';
 import { Badge } from '../../ui/badge.tsx';
-import { Heart } from 'lucide-react';
+import { CheckCircle2, Download, Heart } from 'lucide-react';
 
 interface CardProps {
   title: string;
@@ -12,7 +12,14 @@ interface CardProps {
   onClick?: () => void;
   apiName?: string;
   favorite?: boolean;
+  read?: boolean;
+  /** Kept on this device for offline reading. */
+  offline?: boolean;
+  className?: string;
 }
+
+export const GRID_CARD_CLASS =
+  'm-2 w-[calc(50%-1rem)] sm:w-3xs decoration-none block cursor-pointer bg-card overflow-hidden rounded-md shadow-md';
 
 export const Card: React.FC<CardProps> = ({
   title,
@@ -21,6 +28,9 @@ export const Card: React.FC<CardProps> = ({
   onClick,
   apiName,
   favorite,
+  read,
+  offline,
+  className,
 }) => {
   const { t } = useTranslation();
   const resolvedImage = resolveImageUrl(image);
@@ -38,6 +48,8 @@ export const Card: React.FC<CardProps> = ({
         return styles.apiMangadex;
       case 'manual':
         return styles.apiManual;
+      case 'jellyfin':
+        return styles.apiJellyfin;
       default:
         return styles.apiDefault;
     }
@@ -54,6 +66,8 @@ export const Card: React.FC<CardProps> = ({
         return 'ANILIST';
       case 'manual':
         return 'Manual';
+      case 'jellyfin':
+        return 'Jellyfin';
       case 'mangadex':
         return 'Mangadex';
       default:
@@ -63,7 +77,10 @@ export const Card: React.FC<CardProps> = ({
 
   return (
     <div
-      className="m-2 w-3xs decoration-none block cursor-pointer bg-card overflow-hidden rounded-md shadow-md"
+      className={
+        className ??
+        'm-2 w-3xs decoration-none block cursor-pointer bg-card overflow-hidden rounded-md shadow-md'
+      }
       onClick={() => {
         onClick?.();
       }}
@@ -95,7 +112,15 @@ export const Card: React.FC<CardProps> = ({
                 {t('favorite')}
               </Badge>
             )}
+            {offline && (
+              <Badge variant="secondary" title={t('jellyfin_offline_badge')}>
+                <Download className="h-3 w-3" />
+              </Badge>
+            )}
           </div>
+          {read && (
+            <CheckCircle2 className="absolute bottom-2 right-2 z-20 h-5 w-5 text-green-500 drop-shadow" />
+          )}
         </div>
       ) : (
         <div className={styles.placeholder}>
@@ -111,11 +136,16 @@ export const Card: React.FC<CardProps> = ({
                 {t('favorite')}
               </Badge>
             )}
+            {offline && (
+              <Badge variant="secondary" title={t('jellyfin_offline_badge')}>
+                <Download className="h-3 w-3" />
+              </Badge>
+            )}
           </div>
         </div>
       )}
       <div className={styles.content}>
-        <h3 className="text-foreground">{title}</h3>
+        <h3 className="text-foreground line-clamp-1">{title}</h3>
         <p className="text-gray-400 m-0 break-keep line-clamp-2">
           {description ? description.trim() : t('no-description-available')}
         </p>

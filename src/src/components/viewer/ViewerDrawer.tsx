@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { convertFileSrc } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { Window } from '@tauri-apps/api/window';
-import ColorThief from 'colorthief/dist/color-thief.mjs';
+import { getColorSync } from 'colorthief';
 
 import * as TauriAPI from '@/API/TauriAPI';
 import { PanelRect } from '@/API/TauriAPI';
@@ -22,14 +22,32 @@ import ViewerNavigationControls from './ViewerNavigationControls.tsx';
 import ViewerLoadingOverlay from './ViewerLoadingOverlay.tsx';
 import ViewerPanelDebugOverlay from './ViewerPanelDebugOverlay.tsx';
 import ViewerImageDisplay from './ViewerImageDisplay.tsx';
+import { precacheUpscaledPages, useUpscaledPage } from './hooks/useUpscaledPage.ts';
 import ReaderSettingsDialog from './dialogs/ReaderSettingsDialog.tsx';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.ts';
 import { useSlideShow } from './hooks/useSlideShow.ts';
-
-const appWindow = Window.getCurrent();
+import { useJellyfinProgress } from './hooks/useJellyfinProgress.ts';
+import { useReadingSession } from './hooks/useReadingSession.ts';
+import { useTouchNavigation } from './hooks/useTouchNavigation.ts';
+import { usePlatform } from '@/hooks/use-platform.ts';
+import { extractBook } from '@/utils/bookPages.ts';
+import { ReaderFilterOverlay } from './shared/ReaderFilterOverlay.tsx';
+import {
+  loadSeriesMemory,
+  saveSeriesMemory,
+  useReaderPrefs,
+  type ReaderPrefs,
+} from './shared/readerPrefs.ts';
+import { useWakeLock } from './shared/useWakeLock.ts';
+import { useProgressSaver } from './shared/useProgressSaver.ts';
+import { useBookContext } from './shared/useBookContext.ts';
+import EndOfBookDialog from './EndOfBookDialog.tsx';
+import ShortcutsDialog from './ShortcutsDialog.tsx';
+import ViewerProgressBar from './ViewerProgressBar.tsx';
 
 const preloadedImages: string[] = [];
 let bookID = 'NaID_' + Math.random() * 100500;
+let seriesID: string | null = null;
 let listofImg: any[] = [];
 let sessionCacheBust = Date.now();
 
@@ -46,7 +64,7 @@ export default function PersistentDrawerLeft() {
   const [currentPage, setCurrentPage] = React.useState<number>(0);
   const [bookLoaded, setBookLoaded] = React.useState(false);
   const CosmicComicsTemp = localStorage.getItem('CosmicComicsTemp') ?? '';
-  let CosmicComicsTempI = localStorage.getItem('CosmicComicsTempI') ?? '';
+  const cosmicComicsTempI = React.useRef(localStorage.getItem('CosmicComicsTempI') ?? '');
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [rotation, setRotation] = React.useState(0);
   const [zoomLevel, setZoomLevel] = React.useState(1);
@@ -63,7 +81,19 @@ export default function PersistentDrawerLeft() {
   const [innerWidth, setInnerWidth] = React.useState(window.innerWidth);
   const [webToonMode, setWebToonMode] = React.useState(false);
   const [isWidthMode, setIsWidthMode] = React.useState(false);
-  const [smartPanelMode, setSmartPanelMode] = React.useState(false);
+  const [smartPanelMode, setSmartPanelModeRaw] = React.useState(false);
+  const platform = usePlatform();
+  const context = useBookContext(localStorage.getItem('currentBook'));
+  const { prefs: readerPrefs, update: updateReaderPrefs } = useReaderPrefs(
+    context.seriesId
+  );
+  const [endOpen, setEndOpen] = React.useState(false);
+  const [helpOpen, setHelpOpen] = React.useState(false);
+  const [libraryBookId, setLibraryBookId] = React.useState<string | null>(null);
+  const setSmartPanelMode = React.useCallback(
+    (value: boolean) => setSmartPanelModeRaw(platform.ai && value),
+    [platform.ai]
+  );
   const [showPanelDebugOverlay, setShowPanelDebugOverlay] =
     React.useState(false);
   const [panels, setPanels] = React.useState<PanelRect[]>([]);
@@ -76,6 +106,39 @@ export default function PersistentDrawerLeft() {
     percentage: 0,
     current_file: '',
   });
+
+  const [upscaleActive, setUpscaleActive] = React.useState(() => {
+    return localStorage.getItem('cosmic_ai_upscale') === 'true';
+  });
+
+  const bookPath = localStorage.getItem('currentBook') ?? '';
+  const currentZeroBasedPage = Math.max(
+    0,
+    currentPage > 0 ? currentPage - 1 : 0
+  );
+  const imageOneIndex = imageOne ? preloadedImages.indexOf(imageOne) : -1;
+  const imageTwoIndex = imageTwo ? preloadedImages.indexOf(imageTwo) : -1;
+
+  const {
+    src: upscaledImageOne,
+    isUpscaling: isUpscalingOne,
+  } = useUpscaledPage(imageOne, bookPath, imageOneIndex >= 0 ? imageOneIndex : currentZeroBasedPage, upscaleActive && platform.ai);
+  const {
+    src: upscaledImageTwo,
+    isUpscaling: isUpscalingTwo,
+  } = useUpscaledPage(imageTwo, bookPath, imageTwoIndex, upscaleActive && platform.ai);
+
+  const displayedImageOne =
+    upscaleActive && upscaledImageOne ? upscaledImageOne : imageOne;
+  const displayedImageTwo =
+    upscaleActive && upscaledImageTwo ? upscaledImageTwo : imageTwo;
+  const isUpscaling = upscaleActive && (isUpscalingOne || isUpscalingTwo);
+
+  React.useEffect(() => {
+    if (bookLoaded && upscaleActive && platform.ai) {
+      void precacheUpscaledPages(bookPath, totalPages, true);
+    }
+  }, [bookLoaded, bookPath, totalPages, upscaleActive, platform.ai]);
 
   React.useLayoutEffect(() => {
     window.addEventListener('resize', () => {
@@ -142,10 +205,10 @@ export default function PersistentDrawerLeft() {
   };
 
   const { t } = useTranslation();
-  let isADirectory: boolean = false;
+  const isADirectory = React.useRef(false);
 
   function getImageAssetUrl(filename: string): string {
-    if (isADirectory) {
+    if (isADirectory.current) {
       const bookPath = localStorage.getItem('currentBook') ?? '';
       return (
         convertFileSrc(`${bookPath}/${filename}`) + `?v=${sessionCacheBust}`
@@ -241,9 +304,31 @@ export default function PersistentDrawerLeft() {
     const books = await TauriAPI.getBooksByPath(currentPath);
     if (books.length > 0) {
       bookID = books[0].id;
+      seriesID = books[0].series_id;
+      setLibraryBookId(bookID);
     } else {
       bookID = 'NaID_' + Math.random() * 100500;
+      seriesID = null;
     }
+    applySeriesMemory();
+  }
+
+  /** Re-opens the series the way it was last read (manga / double page / vertical). */
+  function applySeriesMemory() {
+    const memory = loadSeriesMemory(seriesID);
+    if (memory.readingMode === undefined && memory.spread === undefined) return;
+    setUserSettings((previous: any) => ({
+      ...previous,
+      ...(memory.readingMode !== undefined && {
+        Manga_Mode: memory.readingMode === 'rtl',
+        Vertical_Reader_Mode: memory.readingMode === 'vertical',
+      }),
+      ...(memory.spread !== undefined && { Double_Page_Mode: memory.spread }),
+    }));
+  }
+
+  function rememberForSeries(patch: Partial<ReaderPrefs>) {
+    saveSeriesMemory(seriesID, patch);
   }
 
   async function getFromDBLastPage(): Promise<number> {
@@ -490,25 +575,30 @@ export default function PersistentDrawerLeft() {
     setTimeout(() => {
       if (backgroundColorAuto) {
         Logger.info('ColorThief : Enable');
-        const colorThief = new ColorThief();
-        try {
-          const dummyImgElement = document.createElement('img');
-          dummyImgElement.src = images[0];
-          const color = colorThief.getColor(dummyImgElement);
-          if (!color) return;
-          const [r, g, b] = color;
-          const darker = `rgb(${Math.floor(r * 0.6)}, ${Math.floor(
-            g * 0.6
-          )}, ${Math.floor(b * 0.6)})`;
+        if (!images[0]) return;
+        const dummyImgElement = document.createElement('img');
+        dummyImgElement.crossOrigin = 'anonymous';
+        dummyImgElement.onload = () => {
+          try {
+            const color = getColorSync(dummyImgElement, {
+              colorSpace: 'rgb',
+            })?.array();
+            if (!color) return;
+            const [r, g, b] = color;
+            const darker = `rgb(${Math.floor(r * 0.6)}, ${Math.floor(
+              g * 0.6
+            )}, ${Math.floor(b * 0.6)})`;
 
-          setTimeout(() => {
-            const body = document.getElementsByTagName('body')[0];
-            body.style.transition = 'background 0.5s ease-in-out 0.5s';
-            body.style.background = `linear-gradient(to left top, rgb(${r}, ${g}, ${b}), ${darker}) no-repeat fixed`;
-          }, 500);
-        } catch (e) {
-          console.error('ColorThief error:', e);
-        }
+            setTimeout(() => {
+              const body = document.getElementsByTagName('body')[0];
+              body.style.transition = 'background 0.5s ease-in-out 0.5s';
+              body.style.background = `linear-gradient(to left top, rgb(${r}, ${g}, ${b}), ${darker}) no-repeat fixed`;
+            }, 500);
+          } catch (e) {
+            console.error('ColorThief error:', e);
+          }
+        };
+        dummyImgElement.src = images[0];
       }
     }, 50);
 
@@ -600,6 +690,9 @@ export default function PersistentDrawerLeft() {
         }
       }
       window.scrollTo(0, 0);
+      if (currentPage >= totalPages && totalPages > 0) {
+        setEndOpen(true);
+      }
       if (currentPage < totalPages) {
         setCurrentPage(currentPage + 1);
         if (currentPage === totalPages - 1) {
@@ -738,29 +831,49 @@ export default function PersistentDrawerLeft() {
     PreviousPanel,
     NextPanel,
     Reader,
+    onToggleBookmark: () => TBM(),
+    onOpenSettings: () => setOpenBookSettings(true),
+    onShowHelp: () => setHelpOpen(true),
   });
+  useJellyfinProgress(currentPage, imageTwo !== null, totalPages);
+  useReadingSession(currentPage, imageTwo !== null, totalPages);
+  useWakeLock(readerPrefs.keepAwake);
+  useProgressSaver(
+    imageOne !== null || VIV_On ? libraryBookId : null,
+    Math.max(0, Math.min(currentPage, totalPages)),
+    totalPages
+  );
+
+  useTouchNavigation({
+    enabled: platform.mobile,
+    continuous: VIV_On || webToonMode,
+    onNext: () => (smartPanelMode ? NextPanel() : NextPage()),
+    onPrev: () => (smartPanelMode ? PreviousPanel() : PreviousPage()),
+    onToggleBar: () => setActionbarON((visible) => !visible),
+  });
+
   useEffect(() => {
     const LaunchViewer = async () => {
       const curBook = localStorage.getItem('currentBook');
       if (curBook === null) return;
 
-      isADirectory = (await TauriAPI.isDirectory(curBook)) as boolean;
+      isADirectory.current = (await TauriAPI.isDirectory(curBook)) as boolean;
 
       setBookLoaded(true);
       const path = curBook;
-      Logger.info('CosmicComicsTempI : ' + CosmicComicsTempI);
+      Logger.info('CosmicComicsTempI : ' + cosmicComicsTempI.current);
 
       const isDir = (await TauriAPI.isDirectory(path)) as boolean;
       Logger.info('isDir CCTI: ' + isDir);
 
       if (isDir) {
         Logger.info('CCI is a directory');
-        CosmicComicsTempI = `${path}/`;
+        cosmicComicsTempI.current = `${path}/`;
         localStorage.setItem('CosmicComicsTempI', path + '/');
       }
 
       const existCCI = (await TauriAPI.pathExists(
-        CosmicComicsTempI
+        cosmicComicsTempI.current
       )) as boolean;
       Logger.info('existCCI : ' + existCCI);
 
@@ -768,7 +881,9 @@ export default function PersistentDrawerLeft() {
         Logger.info("CCI doesn't exist");
 
         listenForUnzipProgress();
-        await TauriAPI.unzipBook(path);
+        await extractBook(path, (percentage, current_file) =>
+          setUnzipStatus({ status: 'loading', percentage, current_file })
+        );
         const images = (await TauriAPI.listExtractedImages()) as string[];
         listofImg = images.length === 0 ? [] : images;
         setListofImgState(images as any);
@@ -777,7 +892,7 @@ export default function PersistentDrawerLeft() {
       } else if (isDir) {
         Logger.info('Trying to load images from CCI cache');
         const images = (await TauriAPI.listImagesInDirectory(
-          CosmicComicsTempI
+          cosmicComicsTempI.current
         )) as string[];
         listofImg = images.length === 0 ? [] : images;
         setListofImgState(images as any);
@@ -786,7 +901,7 @@ export default function PersistentDrawerLeft() {
       } else {
         Logger.info('CCI is a file');
 
-        const pathTxtPath = CosmicComicsTempI + 'path.txt';
+        const pathTxtPath = cosmicComicsTempI.current + 'path.txt';
         const existCCIP = (await TauriAPI.pathExists(pathTxtPath)) as boolean;
         Logger.info('path.txt exist? : ' + existCCIP);
 
@@ -800,7 +915,9 @@ export default function PersistentDrawerLeft() {
           ) {
             Logger.info('path.txt is not equal to path, Unzipping');
             listenForUnzipProgress();
-            await TauriAPI.unzipBook(path);
+            await extractBook(path, (percentage, current_file) =>
+              setUnzipStatus({ status: 'loading', percentage, current_file })
+            );
             const images = (await TauriAPI.listExtractedImages()) as string[];
             listofImg = images.length === 0 ? [] : images;
             setListofImgState(images as any);
@@ -809,7 +926,7 @@ export default function PersistentDrawerLeft() {
           } else {
             Logger.info('path.txt is equal to path, reading');
             const images = (await TauriAPI.listImagesInDirectory(
-              CosmicComicsTempI
+              cosmicComicsTempI.current
             )) as string[];
             listofImg = images.length === 0 ? [] : images;
             setListofImgState(images as any);
@@ -819,7 +936,9 @@ export default function PersistentDrawerLeft() {
         } else {
           Logger.info("path.txt doesn't exist, Unzipping");
           listenForUnzipProgress();
-          await TauriAPI.unzipBook(path);
+          await extractBook(path, (percentage, current_file) =>
+            setUnzipStatus({ status: 'loading', percentage, current_file })
+          );
           const images = (await TauriAPI.listExtractedImages()) as string[];
           listofImg = images.length === 0 ? [] : images;
           setListofImgState(images as any);
@@ -828,7 +947,7 @@ export default function PersistentDrawerLeft() {
         }
       }
     };
-    if (!bookLoaded && CosmicComicsTemp !== '' && CosmicComicsTempI !== '') {
+    if (!bookLoaded && CosmicComicsTemp !== '' && cosmicComicsTempI.current !== '') {
       LaunchViewer();
     }
   });
@@ -1117,8 +1236,20 @@ export default function PersistentDrawerLeft() {
     }, 500);
   }, [unzipStatus]);
 
+  const goToPage = (i: number) => {
+    setCurrentPage(i);
+    if (!VIV_On) {
+      Reader(listofImg, i);
+    } else {
+      document
+        .getElementById('imgViewer_' + i)
+        ?.scrollIntoView({ block: 'center' });
+    }
+  };
+
   return (
     <>
+      <ReaderFilterOverlay prefs={readerPrefs} />
       <div className="flex">
         <ViewerHeader
           open={open}
@@ -1129,6 +1260,8 @@ export default function PersistentDrawerLeft() {
           onFixHeight={fixHeight}
           onRecenter={recenter}
           onToggleFullscreen={async () => {
+            if (platform.mobile) return;
+            const appWindow = Window.getCurrent();
             if (await appWindow.isFullscreen()) {
               await appWindow.setFullscreen(false);
               setIsFullscreen(false);
@@ -1146,6 +1279,13 @@ export default function PersistentDrawerLeft() {
           setZoomLevel={setZoomLevel}
           isMagnifierOn={isMagnifierOn}
           setIsMagnifierOn={setIsMagnifierOn}
+          isUpscaling={isUpscaling}
+          upscaleActive={upscaleActive}
+          onToggleUpscale={() => {
+            const next = !upscaleActive;
+            setUpscaleActive(next);
+            localStorage.setItem('cosmic_ai_upscale', String(next));
+          }}
         />
 
         <ViewerSidebar
@@ -1154,18 +1294,12 @@ export default function PersistentDrawerLeft() {
           preloadedImages={preloadedImages}
           currentPage={currentPage}
           onPageClick={(i) => {
-            setCurrentPage(i);
-            if (!VIV_On) {
-              Reader(listofImg, i);
-            } else {
-              const imgViewer = document.getElementById('imgViewer_' + i);
-              if (imgViewer === null) return;
-              imgViewer.scrollIntoView({ block: 'center' });
-            }
+            if (window.innerWidth < 768) handleDrawerClose();
+            goToPage(i);
           }}
         />
         <main
-          className={`flex-1 transition-all duration-200 p-0 ${open ? 'ml-60' : 'ml-0'}`}
+          className={`flex-1 transition-all duration-200 p-0 ${open ? 'md:ml-60' : 'ml-0'}`}
         >
           <ViewerLoadingOverlay unzipStatus={unzipStatus} />
 
@@ -1176,14 +1310,15 @@ export default function PersistentDrawerLeft() {
             isPanelZoomed={isPanelZoomed}
             isTransitioning={isTransitioning}
             panelTransform={panelTransform}
-            imageOne={imageOne}
-            imageTwo={imageTwo}
+            imageOne={displayedImageOne}
+            imageTwo={displayedImageTwo}
             origins={origins}
             baseWidth={baseWidth}
             baseHeight={baseHeight}
             zoomLevel={zoomLevel}
             rotation={rotation}
             preloadedImages={preloadedImages}
+            cropBorders={readerPrefs.cropBorders && !smartPanelMode}
           />
           <ViewerPanelDebugOverlay
             smartPanelMode={smartPanelMode}
@@ -1227,6 +1362,21 @@ export default function PersistentDrawerLeft() {
         </main>
       </div>
 
+      <ViewerProgressBar
+        page={Math.max(0, Math.min(currentPage, totalPages))}
+        lastIndex={totalPages}
+        reversed={mangaMode}
+        onSeek={goToPage}
+      />
+      <EndOfBookDialog
+        open={endOpen}
+        onOpenChange={setEndOpen}
+        title={context.book?.title ?? ''}
+        next={context.next}
+        onReadAgain={() => goToPage(0)}
+      />
+      <ShortcutsDialog open={helpOpen} onOpenChange={setHelpOpen} />
+
       <ReaderSettingsDialog
         openModal={openBookSettings}
         onClose={handleCloseBookSettings}
@@ -1257,6 +1407,10 @@ export default function PersistentDrawerLeft() {
         setSmartPanelMode={setSmartPanelMode}
         showPanelDebugOverlay={showPanelDebugOverlay}
         setShowPanelDebugOverlay={setShowPanelDebugOverlay}
+        readerPrefs={readerPrefs}
+        updateReaderPrefs={updateReaderPrefs}
+        onRememberMode={rememberForSeries}
+        onShowShortcuts={() => setHelpOpen(true)}
       />
     </>
   );
@@ -1298,7 +1452,7 @@ export default function PersistentDrawerLeft() {
     } else {
       setBaseHeight(window.innerHeight - navbar.offsetHeight - 15);
       const tempOrigin = origins;
-      if (origins[0][0] !== 0 || origins[1][0] !== 0) {
+      if (origins[0][0] !== 0 || (origins[1]?.[0] ?? 0) !== 0) {
         setOrigins([
           [0, 0],
           [0, 0],

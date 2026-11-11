@@ -1,8 +1,13 @@
+#[cfg(desktop)]
 pub const VALID_BOOK_EXTENSION: &[&str] = &[
     "cbr", "cbz", "pdf", "zip", "7z", "cb7", "rar", "tar", "cbt", "epub", "ebook",
 ];
+#[cfg(mobile)]
+pub const VALID_BOOK_EXTENSION: &[&str] = &[
+    "cbr", "cbz", "pdf", "zip", "7z", "cb7", "rar", "tar", "cbt", "epub",
+];
 pub const VALID_IMAGE_EXTENSION: &[&str] = &[
-    "png", "jpg", "jpeg", "bmp", "apng", "svg", "ico", "webp", "gif", "tiff",
+    "png", "jpg", "jpeg", "jpe", "jfif", "bmp", "apng", "svg", "ico", "webp", "gif", "tiff", "avif",
 ];
 
 pub fn replace_html_address_path(path: &str) -> String {
@@ -38,6 +43,36 @@ pub fn is_image_file(name: &str) -> bool {
     VALID_IMAGE_EXTENSION
         .iter()
         .any(|ext| name.to_lowercase().ends_with(ext))
+}
+
+pub fn is_valid_book_entry(path: &std::path::Path) -> bool {
+    if path.is_file() {
+        return match path.extension().and_then(|e| e.to_str()) {
+            Some(ext) => VALID_BOOK_EXTENSION
+                .iter()
+                .any(|valid| valid.eq_ignore_ascii_case(ext)),
+            None => false,
+        };
+    }
+
+    if path.is_dir() {
+        return match std::fs::read_dir(path) {
+            Ok(entries) => entries.flatten().filter(|e| e.path().is_file()).any(|e| {
+                e.path()
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| {
+                        VALID_IMAGE_EXTENSION
+                            .iter()
+                            .any(|v| v.eq_ignore_ascii_case(ext))
+                    })
+                    .unwrap_or(false)
+            }),
+            Err(_) => false,
+        };
+    }
+
+    false
 }
 
 pub fn strip_outer_quotes(s: &str) -> &str {

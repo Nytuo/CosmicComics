@@ -736,13 +736,14 @@ export const clearPanelCache = async (): Promise<void> => {
 
 export const createScanPath = async (
   name: string,
-  path: string
+  path: string,
+  localOnly: boolean
 ): Promise<string> => {
-  return await invoke('create_scan_path', { name, path });
+  return await invoke('create_scan_path', { name, path, localOnly });
 };
 
 export const getAllScanPaths = async (): Promise<
-  { id: string; name: string; path: string }[]
+  { id: string; name: string; path: string; local_only: boolean }[]
 > => {
   return await invoke('get_all_scan_paths', {});
 };
@@ -754,9 +755,15 @@ export const deleteScanPath = async (scanPathId: string): Promise<void> => {
 export const updateScanPath = async (
   scanPathId: string,
   name: string,
-  path: string
+  path: string,
+  localOnly: boolean
 ): Promise<void> => {
-  return await invoke('update_scan_path', { scanPathId, name, path });
+  return await invoke('update_scan_path', {
+    scanPathId,
+    name,
+    path,
+    localOnly,
+  });
 };
 
 export const scanAllLibraries = async (): Promise<void> => {
@@ -807,24 +814,38 @@ export const downloadBookFromUrl = async (
   return await invoke('download_book_from_url', { url, name, vol });
 };
 
-export const conferoTestConnection = async (): Promise<string> => {
-  return await invoke('confero_test_connection');
-};
+export interface PlatformCapabilities {
+  platform: 'android' | 'ios' | 'macos' | 'windows' | 'linux' | string;
+  mobile: boolean;
+  ai: boolean;
+  downloaders: boolean;
+  pdf: boolean;
+  documents: boolean;
+  updater: boolean;
+  local_import: boolean;
+  extensions: string[];
+}
 
-export const conferoFullSync = async (): Promise<{
-  pushed_books: number;
-  pushed_series: number;
-  pulled_books: number;
-  pulled_series: number;
-  applied_books: number;
-  applied_series: number;
-  inserted_books: number;
-  inserted_series: number;
-}> => {
-  const raw: string = await invoke('confero_full_sync');
-  return JSON.parse(raw);
-};
+export const getPlatformCapabilities =
+  async (): Promise<PlatformCapabilities> => {
+    return await invoke('get_platform_capabilities', {});
+  };
 
-export const conferoFullSyncRaw = async (): Promise<string> => {
-  return await invoke('confero_full_sync');
+export interface ImportedBook {
+  name: string;
+  series: string;
+  path: string;
+}
+
+export interface ImportResult {
+  imported: ImportedBook[];
+  failed: { name: string; error: string }[];
+  library_path: string;
+}
+
+export const importLocalFiles = async (
+  paths: string[],
+  series?: string
+): Promise<ImportResult> => {
+  return await invoke('import_local_files', { paths, series });
 };

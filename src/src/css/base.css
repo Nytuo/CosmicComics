@@ -482,6 +482,19 @@ img {
   height: 10px;
 }
 
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--border, #6b7280);
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--muted-foreground, #9ca3af);
+}
+
 .circle-small {
   display: inline-block;
   position: relative;
@@ -953,4 +966,26 @@ img {
 
 .magnifier-container:hover {
   cursor: move;
+}
+
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+#pagecount {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+button,
+a,
+[role='button'] {
+  touch-action: manipulation;
+}
+
+html.zoom-locked {
+  touch-action: pan-x pan-y;
+  -webkit-text-size-adjust: 100%;
 }
