@@ -776,6 +776,16 @@ pub async fn run(state: &AppState, caller: Caller<'_>, command: LibraryCommand) 
             state.schedule.save(settings)?;
             done()
         }
+        C::GetAnalysisSettings {} => answer(state.analysis.settings()),
+        C::SaveAnalysisSettings { settings } => {
+            state.analysis.save(settings, &state.pages)?;
+            done()
+        }
+        C::AnalysisStatus {} => answer(state.analysis.status()),
+        C::DownloadPanelModel {} => {
+            state.analysis.download_model(&state.config.panel_model_url);
+            done()
+        }
         C::BrowseFolders { path } => {
             let listing = tokio::task::spawn_blocking(move || browse(path.as_deref())).await?;
             answer(listing?)

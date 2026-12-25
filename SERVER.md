@@ -45,7 +45,7 @@ In the app, _Download for offline_ keeps a book or a whole series on the device.
 
 Rematching, editing and refreshing metadata work on server books exactly as on local ones. Libraries, users and API keys are under _Manage the server_, in the app and in the browser.
 
-Pages are read (for dialogue search) by the app or the browser, never by the server, which keeps the text. To translate, add a LibreTranslate address or a DeepL key to the API keys: the sentences you translate are then sent to that service.
+Pages are read (for dialogue search) by the app or the browser, and the server keeps the text. The server can also do it ahead of time: see [Panels and text in advance](#panels-and-text-in-advance). To translate, add a LibreTranslate address or a DeepL key to the API keys: the sentences you translate are then sent to that service.
 
 ## Organize your books
 
@@ -75,6 +75,13 @@ comics/
 | Administrator | everything | yes | yes |
 
 Removing a book takes it out of the library. Its file stays.
+
+## Panels and text in advance
+
+_Manage the server_ → _Pages_ makes the server go through the books after each scan, so that guided reading and dialogue search are ready before anyone opens them. Both are off at first. The work is done one page at a time, goes on where it stopped after a restart, and starts over for a file that was replaced.
+
+- **Panels** are found by following the gutters, or with the AI model, which you choose and download on the same screen. The AI model does better on unusual layouts, takes much longer (about a second a page on a fast processor) and needs about 1.5 GB of memory. On a page where it sees no panel, the page is read whole. The choice also applies to pages nobody prepared.
+- **Text** is read with [Tesseract](https://github.com/tesseract-ocr/tesseract), in the language you choose, which can differ per library. A device reuses this text when it reads in the same language. The Docker image has Tesseract; without Docker, install it with the data of your languages.
 
 ## Other apps and e-readers
 
@@ -124,6 +131,8 @@ Everything is optional, and set with environment variables.
 | `COSMIC_DATA_DIR` | `data` (`/data` in Docker) | Database, covers and page cache |
 | `COSMIC_WEB_DIR` | `web` (set in Docker) | The built browser client |
 | `COSMIC_PDFIUM_DIR` | the data folder (set in Docker) | Folder of the PDFium library, for PDFs |
+| `COSMIC_TESSERACT` | `tesseract` | The program that reads the text of pages |
+| `COSMIC_PANEL_MODEL_URL` | the project's download site | Where the AI panel model is fetched from |
 | `RUST_LOG` | `warn,cosmic_server=info` | Log detail |
 
 ## Reach it from outside your home
@@ -170,7 +179,7 @@ docker compose up -d --build
 
 ## Run it without Docker
 
-You need [Rust](https://rustup.rs/), Node.js 22 and, on Linux, `libssl-dev`.
+You need [Rust](https://rustup.rs/), Node.js 22 `protoc` and, on Linux, `libssl-dev`. To read text ahead of time, also `tesseract`.
 
 ```bash
 rustup target add wasm32-unknown-unknown

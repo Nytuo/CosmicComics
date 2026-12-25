@@ -5,6 +5,8 @@
 FROM node:22-bookworm-slim AS node
 
 FROM rust:1-bookworm AS build
+# The AI panel model is read from a protobuf file.
+RUN apt-get update && apt-get install -y --no-install-recommends protobuf-compiler
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
@@ -42,6 +44,10 @@ RUN set -eu; \
 FROM debian:bookworm-slim
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libssl3 libstdc++6 \
+        tesseract-ocr tesseract-ocr-eng tesseract-ocr-fra tesseract-ocr-deu \
+        tesseract-ocr-spa tesseract-ocr-ita tesseract-ocr-por tesseract-ocr-nld \
+        tesseract-ocr-pol tesseract-ocr-rus tesseract-ocr-jpn tesseract-ocr-jpn-vert \
+        tesseract-ocr-kor tesseract-ocr-chi-sim tesseract-ocr-chi-tra \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 1000 --user-group --no-create-home cosmic \
     && install -d -o cosmic -g cosmic /data

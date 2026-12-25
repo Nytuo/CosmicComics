@@ -19,6 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::Notify;
 
 /// A folder needs this many images to be a book: one is usually its cover.
 const MIN_FOLDER_PAGES: usize = 2;
@@ -163,6 +164,8 @@ pub struct Scanner {
     pages: Arc<Pages>,
     status: Mutex<ScanStatus>,
     running: AsyncMutex<()>,
+    /// Rung at the end of each scan.
+    pub finished: Arc<Notify>,
 }
 
 impl Scanner {
@@ -176,6 +179,7 @@ impl Scanner {
             pages,
             status: Mutex::default(),
             running: AsyncMutex::default(),
+            finished: Arc::default(),
         })
     }
 
@@ -231,6 +235,7 @@ impl Scanner {
             status.added_books,
             status.missing_books
         );
+        self.finished.notify_one();
     }
 
     async fn scan(&self) -> Result<()> {

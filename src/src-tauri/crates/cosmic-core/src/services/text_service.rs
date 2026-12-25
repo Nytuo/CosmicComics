@@ -161,6 +161,23 @@ impl Texts {
             .collect())
     }
 
+    /// The pages of a book already read, with their language.
+    pub async fn languages(&self, book: &str) -> Result<BTreeMap<usize, String>> {
+        #[derive(Deserialize)]
+        struct Row {
+            page: usize,
+            lang: String,
+        }
+        let rows: Vec<Row> = self
+            .db
+            .query("SELECT page, lang FROM page_text WHERE book_id = $book")
+            .bind(("book", book.to_string()))
+            .await?
+            .check()?
+            .take(0)?;
+        Ok(rows.into_iter().map(|r| (r.page, r.lang)).collect())
+    }
+
     /// Forgets a book that left the library.
     pub async fn delete_book(&self, book: &str) -> Result<()> {
         let sql = "DELETE page_text WHERE book_id = $book";

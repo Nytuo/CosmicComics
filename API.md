@@ -215,6 +215,10 @@ The answers have the shapes of [`cosmic-core`'s models](src/src-tauri/crates/cos
 | `scan_all_libraries` | | Starts a scan |
 | `server_get_scan_settings` | |  |
 | `server_save_scan_settings` | `settings` | `{ "interval_minutes", "watch" }` |
+| `server_get_analysis_settings` | | What is worked out ahead of readers |
+| `server_save_analysis_settings` | `settings` | `{ panels, text, engine: "simple" \| "ai", language, libraries: { id: language } }` |
+| `server_analysis_status` | | Progress, languages Tesseract can read, panel model |
+| `server_download_panel_model` | | Fetches the AI panel model |
 | `server_browse_folders` | `path`? | Folders of the machine |
 | `list_backups` | | The backups kept by the server: `[{ "name", "made_at", "version", "size", "counts", "folders" }]` |
 | `create_backup` | | Saves everything but books, keys and sessions to `<data>/backups` |

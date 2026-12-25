@@ -9,6 +9,7 @@ use cosmic_core::services::archive_service::get_page_from_path;
 use cosmic_core::services::comic_archive::{
     extracted_page_name, natural_cmp, ArchiveKind, ComicArchive,
 };
+use cosmic_core::services::panel_model;
 use cosmic_core::services::panel_service::{self, Panel, PanelStore};
 use cosmic_core::services::pdfium_service;
 use cosmic_core::utils::is_image_file;
@@ -16,6 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::UNIX_EPOCH;
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
@@ -71,6 +73,8 @@ pub struct Pages {
     /// Reduced pages, one folder per book.
     reduced: PathBuf,
     panels: PanelStore,
+    /// Whether to find panels with the model rather than by the gutters.
+    ai_panels: AtomicBool,
     /// Books turned into another format.
     converted: PathBuf,
     /// Reducing is heavy: a few pages at a time.
@@ -106,6 +110,7 @@ impl Pages {
             cache,
             reduced,
             panels: PanelStore::new(root.join("panels")),
+            ai_panels: AtomicBool::new(false),
             converted,
             reducing: Semaphore::new(2),
             pdf,
@@ -222,16 +227,31 @@ impl Pages {
         .await?
     }
 
+    pub fn use_panel_model(&self, yes: bool) {
+        self.ai_panels.store(yes, Ordering::Relaxed);
+    }
+
     /// Where the panels of a page are. Found once, then kept.
     pub async fn panels(&self, path: &Path, index: usize) -> Result<Vec<Panel>> {
-        let book = Self::version(path)?;
+        let model = self.ai_panels.load(Ordering::Relaxed) && panel_model::ready();
+        let mut book = Self::version(path)?;
+        // Each way keeps its own results, so that changing is not stuck with them.
+        if model {
+            book.push_str("-ai");
+        }
         if let Some(known) = self.panels.get(&book, index) {
             return Ok(known);
         }
         let _permit = self.reducing.acquire().await?;
         let page = self.page(path, index).await?;
-        // Pages no one can decode are read whole.
         let found = tokio::task::spawn_blocking(move || {
+            if model {
+                match panel_model::detect_panels(&page.bytes) {
+                    Ok(found) => return found,
+                    Err(e) => tracing::warn!("The panel model failed: {e}"),
+                }
+            }
+            // Pages no one can decode are read whole.
             panel_service::detect(&page.bytes).unwrap_or_default()
         })
         .await?;

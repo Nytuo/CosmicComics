@@ -179,6 +179,37 @@ export interface ScanSettings {
   watch: boolean;
 }
 
+export interface AnalysisSettings {
+  /** Find the panels of every page in advance. */
+  panels: boolean;
+  /** Read the words of every page in advance. */
+  text: boolean;
+  engine: 'simple' | 'ai';
+  /** Language of the books, under the name of its Tesseract data. */
+  language: string;
+  /** Libraries in another language, by id. Empty: their words are not read. */
+  libraries: Record<string, string>;
+}
+
+export interface AnalysisStatus {
+  running: boolean;
+  current: string;
+  page: number;
+  pages: number;
+  done: number;
+  total: number;
+  finished_at: string | null;
+  errors: string[];
+  /** Empty when the server has no Tesseract. */
+  languages: string[];
+  model: {
+    installed: boolean;
+    downloading: boolean;
+    percent: number;
+    error: string | null;
+  };
+}
+
 export interface FolderListing {
   path: string;
   parent: string | null;
@@ -227,6 +258,12 @@ export function serverApi(serverId: string | null) {
     scanSettings: () => call<ScanSettings>('server_get_scan_settings'),
     saveScanSettings: (settings: ScanSettings) =>
       call<void>('server_save_scan_settings', { settings }),
+    analysisSettings: () =>
+      call<AnalysisSettings>('server_get_analysis_settings'),
+    saveAnalysisSettings: (settings: AnalysisSettings) =>
+      call<void>('server_save_analysis_settings', { settings }),
+    analysisStatus: () => call<AnalysisStatus>('server_analysis_status'),
+    downloadPanelModel: () => call<void>('server_download_panel_model'),
     browse: (path: string | null) =>
       call<FolderListing>('server_browse_folders', { path }),
     users: () => call<ServerUser[]>('server_list_users'),

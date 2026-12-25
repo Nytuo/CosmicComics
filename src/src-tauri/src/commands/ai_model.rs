@@ -82,7 +82,7 @@ pub async fn download_ai_model(
         .ok_or("Model path contains invalid UTF-8")?
         .to_string();
 
-    if let Err(e) = panel_detection_service::init_model(&model_path_str) {
+    if let Err(e) = panel_detection_service::init_model(&model_path) {
         return Err(format!("Failed to initialise AI model: {e}"));
     }
 

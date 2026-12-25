@@ -1,4 +1,5 @@
 use anyhow::{Context, Result};
+use cosmic_server::analysis::keep_analyzing;
 use cosmic_server::api::router;
 use cosmic_server::config::Config;
 use cosmic_server::schedule::keep_in_step;
@@ -54,6 +55,7 @@ async fn main() -> Result<()> {
             state.setup_code
         );
     }
+    tokio::spawn(keep_analyzing(state.clone()));
     tokio::spawn(keep_in_step(state.clone()));
     tokio::spawn(keep_telling(state.clone()));
 

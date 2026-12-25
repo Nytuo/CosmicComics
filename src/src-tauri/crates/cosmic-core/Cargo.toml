@@ -37,11 +37,22 @@ async-trait = "0.1"
 base64 = "0.22"
 quick-xml = { version = "0.36", features = ["serialize"] }
 
+# The AI panel model, on computers only.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+candle-core = { version = "0.9", optional = true }
+candle-nn = { version = "0.9", optional = true }
+candle-onnx = { version = "0.9", optional = true }
+ndarray = { version = "0.15", optional = true }
+
 [target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.12", features = ["json"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "charset", "http2"] }
+
+[features]
+panel-ai = ["candle-core", "candle-nn", "candle-onnx", "ndarray"]
+cuda = ["candle-core?/cuda", "candle-nn?/cuda"]
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

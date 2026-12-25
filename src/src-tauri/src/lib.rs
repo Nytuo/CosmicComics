@@ -161,7 +161,7 @@ pub fn run() {
                 let upscaler_path = PathBuf::from(&base_path).join("upscaler.onnx");
                 if model_path.exists() {
                     let model_path_str = model_path.to_str().unwrap();
-                    match panel_detection_service::init_model(model_path_str) {
+                    match panel_detection_service::init_model(model_path.as_ref()) {
                         Ok(_) => tracing::info!("AI Model initialized from: {:?}", model_path_str),
                         Err(e) => tracing::warn!("Failed to init AI Model: {}", e),
                     }

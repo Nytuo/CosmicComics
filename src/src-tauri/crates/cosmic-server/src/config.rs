@@ -13,6 +13,10 @@ pub struct Config {
     pub web_dir: PathBuf,
     /// Folder holding libpdfium. Without it, PDFs cannot be opened.
     pub pdfium_dir: PathBuf,
+    /// The program that reads the words of pages.
+    pub tesseract: PathBuf,
+    /// Where the panel model is downloaded from.
+    pub panel_model_url: String,
     /// Until the administrator chooses otherwise in the app.
     pub scan: ScanSettings,
     /// Read the visitor's address from `X-Forwarded-For`. Only safe behind a
@@ -69,6 +73,9 @@ impl Config {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| data_dir.clone()),
             data_dir,
+            tesseract: PathBuf::from(get("COSMIC_TESSERACT").unwrap_or_else(|| "tesseract".into())),
+            panel_model_url: get("COSMIC_PANEL_MODEL_URL")
+                .unwrap_or_else(|| cosmic_core::services::panel_model::MODEL_URL.into()),
             web_dir: PathBuf::from(get("COSMIC_WEB_DIR").unwrap_or_else(|| "web".into())),
             scan: ScanSettings {
                 interval_minutes: minutes,

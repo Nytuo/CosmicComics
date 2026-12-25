@@ -1,4 +1,5 @@
 use crate::accounts::Accounts;
+use crate::analysis::Analyzer;
 use crate::catalog::Catalog;
 use crate::config::Config;
 use crate::error::Result;
@@ -47,6 +48,7 @@ pub struct AppState {
     pub pages: Arc<Pages>,
     pub scanner: Arc<Scanner>,
     pub schedule: Schedule,
+    pub analysis: Analyzer,
 }
 
 pub type Shared = Arc<AppState>;
@@ -94,7 +96,15 @@ impl AppState {
             }
         }
 
+        let analysis = Analyzer::open(
+            &data_dir,
+            &config.tesseract,
+            &pages,
+            scanner.finished.clone(),
+        );
+
         Ok(Arc::new(Self {
+            analysis,
             catalog: Catalog::new(repo.clone(), reading.clone()),
             schedule: Schedule::open(&data_dir, config.scan.clone()),
             setup_code: random_hex::<4>().to_uppercase(),

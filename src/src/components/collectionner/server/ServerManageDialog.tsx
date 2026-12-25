@@ -14,6 +14,7 @@ import {
   TabsTrigger,
 } from '@/components/ui/tabs.tsx';
 import { serverApi, type ServerUser } from '@/API/CosmicAPI';
+import AnalysisPanel from './AnalysisPanel.tsx';
 import BackupPanel from '../care/BackupPanel.tsx';
 import DuplicatesPanel from '../care/DuplicatesPanel.tsx';
 import LibrariesPanel from './LibrariesPanel.tsx';
@@ -57,6 +58,7 @@ export default function ServerManageDialog({
               <TabsTrigger value="libraries">
                 {t('server_libraries')}
               </TabsTrigger>
+              <TabsTrigger value="pages">{t('analysis_title')}</TabsTrigger>
               <TabsTrigger value="users">{t('server_users')}</TabsTrigger>
               <TabsTrigger value="keys">{t('server_keys')}</TabsTrigger>
               <TabsTrigger value="care">{t('care_title')}</TabsTrigger>
@@ -65,6 +67,9 @@ export default function ServerManageDialog({
             </TabsList>
             <TabsContent value="libraries" className="pt-3">
               <LibrariesPanel api={api} />
+            </TabsContent>
+            <TabsContent value="pages" className="pt-3">
+              <AnalysisPanel api={api} />
             </TabsContent>
             <TabsContent value="users" className="pt-3">
               <UsersPanel api={api} self={user} />

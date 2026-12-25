@@ -338,14 +338,15 @@ impl PanelStore {
     }
 
     pub fn put(&self, book: &str, page: usize, panels: Vec<Panel>) -> Result<()> {
-        let raw = self.with(book, |pages| {
+        // Written while the book is held: an older copy must not land last.
+        self.with(book, |pages| {
             pages.insert(page, panels);
-            serde_json::to_vec(pages)
-        })?;
-        fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(format!("{book}.{page}.tmp"));
-        fs::write(&tmp, raw)?;
-        Ok(fs::rename(tmp, self.file(book))?)
+            let raw = serde_json::to_vec(pages)?;
+            fs::create_dir_all(&self.dir)?;
+            let tmp = self.dir.join(format!("{book}.{page}.tmp"));
+            fs::write(&tmp, raw)?;
+            Ok(fs::rename(tmp, self.file(book))?)
+        })
     }
 
     pub fn clear(&self) {

@@ -97,8 +97,8 @@ tempfile = "3"
 
 [features]
 default = ["ai"]
-ai = ["candle-core", "candle-nn", "candle-onnx"]
-cuda = ["candle-core/cuda", "candle-nn/cuda"]
+ai = ["candle-core", "candle-nn", "candle-onnx", "cosmic-core/panel-ai"]
+cuda = ["candle-core/cuda", "candle-nn/cuda", "cosmic-core/cuda"]
 
 # The browser client: small matters more than fast.
 [profile.wasm]

@@ -6,6 +6,7 @@
 //! - [`catalog`], [`scanner`], [`pages`]: the library as readers see it, how it
 //!   is filled, and how books are opened.
 //! - [`schedule`]: when it is filled.
+//! - [`analysis`]: panels and words, found ahead of the readers.
 //! - [`opds`], [`koreader`], [`kobo`]: the same library for other apps and
 //!   e-readers. [`epub`] turns comics into what the latter can open.
 //! - [`accounts`], [`reading`]: who the readers are and what belongs to each.
@@ -13,6 +14,7 @@
 //! Books, series and providers come from `cosmic-core`, shared with the app.
 
 pub mod accounts;
+pub mod analysis;
 pub mod api;
 pub mod catalog;
 pub mod commands;

@@ -157,6 +157,10 @@ library_commands! {
     Read "server_scan_status" ScanStatus {}
     Admin "server_get_scan_settings" GetScanSettings {}
     Admin "server_save_scan_settings" SaveScanSettings { settings: ScanSettings }
+    Admin "server_get_analysis_settings" GetAnalysisSettings {}
+    Admin "server_save_analysis_settings" SaveAnalysisSettings { settings: AnalysisSettings }
+    Admin "server_analysis_status" AnalysisStatus {}
+    Admin "server_download_panel_model" DownloadPanelModel {}
     Admin "server_browse_folders" BrowseFolders { path: Option<String> }
     Admin "list_backups" ListBackups {}
     Admin "create_backup" CreateBackup {}
@@ -182,6 +186,72 @@ pub struct ScanSettings {
     pub interval_minutes: u64,
     /// Scan as soon as a folder changes.
     pub watch: bool,
+}
+
+/// How the server finds panels.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelEngine {
+    /// Follows the gutters. Fast, and needs nothing.
+    #[default]
+    Simple,
+    /// The panel model, once downloaded. Slower.
+    Ai,
+}
+
+/// What the server works out from the pages ahead of the readers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AnalysisSettings {
+    /// Find the panels of every page in advance.
+    pub panels: bool,
+    /// Read the words of every page in advance.
+    pub text: bool,
+    /// Used in advance and when a reader asks.
+    pub engine: PanelEngine,
+    /// Language of the books, under the name of its Tesseract data.
+    pub language: String,
+    /// Libraries in another language, by id. Empty: their words are not read.
+    pub libraries: std::collections::BTreeMap<String, String>,
+}
+
+impl Default for AnalysisSettings {
+    fn default() -> Self {
+        Self {
+            panels: false,
+            text: false,
+            engine: PanelEngine::Simple,
+            language: "eng".into(),
+            libraries: Default::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PanelModelStatus {
+    pub installed: bool,
+    pub downloading: bool,
+    /// Of the download, out of 100.
+    pub percent: u8,
+    pub error: Option<String>,
+}
+
+/// Progress of the work on pages.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AnalysisStatus {
+    pub running: bool,
+    /// Book being looked at.
+    pub current: String,
+    pub page: u64,
+    pub pages: u64,
+    /// Books done, among `total`.
+    pub done: u64,
+    pub total: u64,
+    pub finished_at: Option<String>,
+    pub errors: Vec<String>,
+    /// Languages Tesseract can read here. Empty when it is not installed.
+    pub languages: Vec<String>,
+    pub model: PanelModelStatus,
 }
 
 /// Progress of the library scan.

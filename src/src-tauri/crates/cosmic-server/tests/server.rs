@@ -1361,3 +1361,117 @@ async fn duplicates_and_repeated_pages_are_removed() {
     let trash = std::fs::read_dir(&server.state.trash).unwrap().count();
     assert_eq!(trash, 4);
 }
+
+/// Stands in for Tesseract: it reads "HELLO" in every bubble.
+#[cfg(unix)]
+fn fake_tesseract(dir: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("tesseract");
+    let script = "#!/bin/sh\n\
+        if [ \"$1\" = --list-langs ]; then printf 'List of languages:\\neng\\nfra\\n'; exit; fi\n\
+        cat > /dev/null\n\
+        printf '5\\t1\\t1\\t1\\t1\\t1\\t0\\t0\\t1\\t1\\t90\\tHELLO\\n'\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// Books whose pages each hold one speech bubble.
+#[cfg(unix)]
+fn talking_cbz(path: &Path, pages: usize) {
+    let page = image::GrayImage::from_fn(400, 600, |x, y| {
+        let (dx, dy) = ((x as f32 - 200.0) / 90.0, (y as f32 - 150.0) / 60.0);
+        let letters = (160..240).contains(&x) && (140..160).contains(&y) && x % 8 < 3;
+        image::Luma([match (dx * dx + dy * dy <= 1.0, letters) {
+            (true, true) => 0,
+            (true, false) => 255,
+            _ => 140,
+        }])
+    });
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    page.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let options = zip::write::SimpleFileOptions::default();
+    for index in 0..pages {
+        zip.start_file(format!("{index}.png"), options).unwrap();
+        zip.write_all(bytes.get_ref()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn pages_are_worked_out_ahead_of_readers() {
+    let tools = tempfile::tempdir().unwrap();
+    let program = fake_tesseract(tools.path()).to_string_lossy().to_string();
+    let server = Server::start_with(&[("COSMIC_TESSERACT", program)]).await;
+    let admin = server.admin().await;
+    let root = server.library("Comics");
+    let file = root.join("Saga/Saga 01.cbz");
+    talking_cbz(&file, 2);
+    server.add_library(&admin, &root).await;
+
+    let settings = admin
+        .call("server_get_analysis_settings", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(settings["engine"], "simple");
+    assert_eq!(settings["panels"], false);
+
+    // Nothing is done until asked for.
+    server.state.analysis.run(&server.state).await;
+    let coverage = admin.call("get_text_coverage", json!({})).await.unwrap();
+    assert_eq!(coverage, json!([]));
+
+    let on = json!({ "settings": { "panels": true, "text": true } });
+    admin
+        .call("server_save_analysis_settings", on)
+        .await
+        .unwrap();
+    server.state.analysis.run(&server.state).await;
+    let status = admin
+        .call("server_analysis_status", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(status["errors"], json!([]));
+    assert_eq!(
+        (status["done"].clone(), status["running"].clone()),
+        (json!(1), json!(false))
+    );
+    assert_eq!(status["languages"], json!(["eng", "fra"]));
+    let coverage = admin.call("get_text_coverage", json!({})).await.unwrap();
+    assert_eq!(coverage[0]["pages"], json!([0, 1]));
+    let found = admin
+        .call("search_text", json!({ "query": "hello" }))
+        .await
+        .unwrap();
+    assert_eq!(found.as_array().unwrap().len(), 2);
+    let panels = server.dir.path().join("data/cache/panels");
+    assert_eq!(std::fs::read_dir(&panels).unwrap().count(), 1);
+
+    // A replaced file is read again, and loses the words of the old one.
+    talking_cbz(&file, 1);
+    server.state.analysis.run(&server.state).await;
+    let coverage = admin.call("get_text_coverage", json!({})).await.unwrap();
+    assert_eq!(coverage[0]["pages"], json!([0]));
+
+    // A language Tesseract does not have is reported, not tried page by page.
+    let other = json!({ "settings": { "text": true, "language": "deu" } });
+    admin
+        .call("server_save_analysis_settings", other)
+        .await
+        .unwrap();
+    server.state.analysis.run(&server.state).await;
+    let status = admin
+        .call("server_analysis_status", json!({}))
+        .await
+        .unwrap();
+    assert_eq!(status["errors"].as_array().unwrap().len(), 1);
+
+    let odd = json!({ "settings": { "text": true, "language": "../eng" } });
+    assert!(admin
+        .call("server_save_analysis_settings", odd)
+        .await
+        .is_err());
+}

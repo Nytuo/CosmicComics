@@ -15,7 +15,7 @@ name = "cosmic-server"
 path = "src/main.rs"
 
 [dependencies]
-cosmic-core = { path = "../cosmic-core" }
+cosmic-core = { path = "../cosmic-core", features = ["panel-ai"] }
 cosmic-protocol = { path = "../cosmic-protocol" }
 anyhow = "1"
 argon2 = "0.5"
