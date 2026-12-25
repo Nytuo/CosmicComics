@@ -1,11 +1,14 @@
 import { CheckCircle2, Library, RotateCcw, StepForward } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import RateBook from '@/components/collectionner/review/RateBook.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { resolveImageUrl } from '@/utils/imageUrl.ts';
 import type { DisplayBook } from '@/interfaces/IDisplayBook.ts';
 
 interface EndOfBookCardProps {
   title: string;
+  /** The book just read, when a library knows it. */
+  book?: DisplayBook | null;
   next: DisplayBook | null;
   onNext: () => void;
   onExit: () => void;
@@ -15,6 +18,7 @@ interface EndOfBookCardProps {
 /** "You finished it" panel with a one-tap jump to the next volume of the series. */
 export default function EndOfBookCard({
   title,
+  book,
   next,
   onNext,
   onExit,
@@ -31,6 +35,8 @@ export default function EndOfBookCard({
           {title}
         </p>
       </div>
+
+      {book && <RateBook key={book.id} book={book} />}
 
       {next && (
         <button

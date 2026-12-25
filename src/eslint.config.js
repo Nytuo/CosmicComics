@@ -4,7 +4,7 @@ import tsParser from '@typescript-eslint/parser';
 import reactHooks from 'eslint-plugin-react-hooks';
 
 export default [
-  { ignores: ['dist', 'src-tauri', 'node_modules'] },
+  { ignores: ['dist', 'dist-web', 'src-tauri', 'node_modules'] },
   js.configs.recommended,
   ...tseslint.configs['flat/recommended'],
   reactHooks.configs.flat.recommended,

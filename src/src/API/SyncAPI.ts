@@ -1,3 +1,4 @@
+import type { Panel } from './TauriAPI';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -74,6 +75,7 @@ export interface StreamBook {
   series_id: string | null;
   series_title: string | null;
   last_page: number;
+  last_panel?: number | null;
 }
 
 export const browseRemoteBooks = (peerId: string): Promise<StreamBook[]> =>
@@ -86,12 +88,25 @@ export const readRemotePage = (
 export const saveRemoteProgress = (
   peerId: string,
   bookId: string,
-  page: number
+  page: number,
+  panel: number | null = null
 ): Promise<void> =>
-  invoke('streaming_remote_progress', { peerId, bookId, page });
+  invoke('streaming_remote_progress', { peerId, bookId, page, panel });
+export const readRemotePanels = (
+  peerId: string,
+  bookId: string,
+  page: number,
+  rtl: boolean
+): Promise<Panel[]> =>
+  invoke('streaming_remote_panels', { peerId, bookId, page, rtl });
 
 export const startSync = (): Promise<SyncStatus> => invoke('sync_start');
 export const stopSync = (): Promise<void> => invoke('sync_stop');
+/** Looks for changes on the paired devices now. */
+export const syncNow = (): Promise<void> => invoke('sync_now');
+/** Whether paired devices keep in step by themselves; `enabled` changes it. */
+export const syncAuto = (enabled?: boolean): Promise<boolean> =>
+  invoke('sync_auto', { enabled });
 export const syncStatus = (): Promise<SyncStatus | null> =>
   invoke('sync_status');
 export const setDeviceName = (name: string): Promise<void> =>
@@ -112,6 +127,8 @@ export const transferBooks = (
 
 export const onPeersChanged = (handler: () => void) =>
   listen('sync-peers-changed', handler);
+export const onLibraryChanged = (handler: () => void) =>
+  listen('library-changed', handler);
 export const onPinChanged = (handler: () => void) =>
   listen('sync-pin-changed', handler);
 export const onPaired = (handler: (device: SyncDevice) => void) =>

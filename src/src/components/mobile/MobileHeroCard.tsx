@@ -12,11 +12,11 @@ import {
   Play,
   RefreshCw,
   SearchCheck,
-  Star,
   Trash2,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { openPath } from '@tauri-apps/plugin-opener';
+import { canEdit, isServerItem } from '@/lib/backend';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { ToasterHandler } from '@/components/common/ToasterHandler.tsx';
@@ -27,6 +27,10 @@ import {
 import type { DisplayBook } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum } from '@/utils/utils.ts';
 import { cn } from '@/lib/utils.ts';
+import AddToListButton from '@/components/collectionner/lists/AddToListButton.tsx';
+import Stars from '@/components/collectionner/review/Stars.tsx';
+import WantButton from '@/components/collectionner/lists/WantButton.tsx';
+import OfflineButton from '@/components/collectionner/server/OfflineButton.tsx';
 import ActionSheet, { type SheetAction } from './ActionSheet.tsx';
 
 /**
@@ -68,6 +72,8 @@ export default function MobileHeroCard({
   const isVolume = type === 'volume';
   const book = TheBook as DisplayBook;
   const editable = provider === providerEnum.MANUAL || isNaN(provider);
+  const onServer = isServerItem(TheBook.id);
+  const locked = remote || !canEdit(TheBook.id);
 
   const resumePage =
     isVolume && book.reading && book.reading_progress?.last_page > 0
@@ -86,14 +92,14 @@ export default function MobileHeroCard({
       id: 'edit',
       label: t('EDIT'),
       icon: Pencil,
-      hidden: remote,
+      hidden: locked,
       onSelect: () => onEditClick?.(),
     },
     {
       id: 'folder',
       label: t('open-folder'),
       icon: FolderOpen,
-      hidden: remote,
+      hidden: remote || onServer,
       onSelect: async () => {
         try {
           await openPath(TheBook.path);
@@ -107,14 +113,14 @@ export default function MobileHeroCard({
       id: 'refresh',
       label: t('refreshMetadata'),
       icon: RefreshCw,
-      hidden: remote || editable,
+      hidden: locked || editable,
       onSelect: () => onRefreshMeta?.(),
     },
     {
       id: 'rematch',
       label: t('rematch'),
       icon: SearchCheck,
-      hidden: remote || editable,
+      hidden: locked || (editable && !onServer),
       onSelect: () => onRematchClick?.(),
     },
     {
@@ -122,7 +128,7 @@ export default function MobileHeroCard({
       label: t('DELETE'),
       icon: Trash2,
       tone: 'danger',
-      hidden: remote || !editable || !onDelete,
+      hidden: locked || !editable || !onDelete,
       onSelect: () => onDelete?.(),
     },
   ];
@@ -240,32 +246,11 @@ export default function MobileHeroCard({
           />
 
           {!remote && (
-            <div
-              className="mt-3 flex items-center gap-1"
-              role="radiogroup"
-              aria-label={t('rating')}
-            >
-              {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  role="radio"
-                  aria-checked={rating === star}
-                  aria-label={`${star}`}
-                  onClick={() => onRatingChange(star)}
-                  className="flex size-10 items-center justify-center rounded-full active:bg-accent"
-                >
-                  <Star
-                    className={cn(
-                      'size-6 transition-colors',
-                      rating !== null && star <= rating
-                        ? 'fill-yellow-400 text-yellow-400'
-                        : 'text-muted-foreground/60'
-                    )}
-                  />
-                </button>
-              ))}
-            </div>
+            <Stars
+              value={rating}
+              onChange={onRatingChange}
+              className="mt-3 gap-1"
+            />
           )}
         </div>
       </div>
@@ -327,6 +312,11 @@ export default function MobileHeroCard({
               <MoreHorizontal className="size-5" />
             </button>
           )}
+        </div>
+        <div className="flex flex-wrap justify-center gap-2 empty:hidden">
+          <OfflineButton item={TheBook} isBook={isVolume} />
+          {!remote && <WantButton item={TheBook} />}
+          {!remote && <AddToListButton item={TheBook} />}
         </div>
         {!isVolume && (
           <p className="text-center text-xs text-muted-foreground">

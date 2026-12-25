@@ -1,0 +1,11 @@
+# Only what the server and its browser client are built from.
+*
+!src
+src/node_modules
+src/dist
+src/dist-web
+src/*.jks
+src/src-tauri/target
+src/src-tauri/gen
+**/.env*
+**/.DS_Store

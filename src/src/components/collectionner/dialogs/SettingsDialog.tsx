@@ -1,11 +1,7 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import i18next from 'i18next';
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-} from '@/components/ui/dialog.tsx';
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog.tsx';
 import {
   Select,
   SelectContent,
@@ -25,9 +21,11 @@ import {
 import { setTheme } from '@/utils/Common.ts';
 import { cn } from '@/lib/utils';
 import {
+  Archive,
   Check,
   Eye,
   EyeOff,
+  BookCheck,
   KeyRound,
   Loader2,
   Palette,
@@ -50,7 +48,13 @@ import {
   type CredentialDefinition,
 } from '@/API/TauriAPI.ts';
 import { invoke } from '@tauri-apps/api/core';
+import { IS_WEB } from '@/lib/platform';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { careApi } from '@/API/CareAPI';
+import BackupPanel from '../care/BackupPanel.tsx';
+import DuplicatesPanel from '../care/DuplicatesPanel.tsx';
+import { trackerApi } from '@/API/TrackerAPI';
+import TrackerPanel from '../server/TrackerPanel.tsx';
 import UpscalerModelDownloadModal from '@/components/common/UpscalerModelDownloadModal.tsx';
 import { usePlatform } from '@/hooks/use-platform.ts';
 import ModelDownloadModal from '@/components/common/ModelDownloadModal.tsx';
@@ -118,6 +122,8 @@ type SettingsSection =
   | 'appearance'
   | 'language'
   | 'credentials'
+  | 'tracking'
+  | 'care'
   | 'streaming'
   | 'ai'
   | 'privacy'
@@ -129,6 +135,9 @@ interface StreamingServerStatus {
   lan_addresses: string[];
   client_count: number;
 }
+
+const tracker = trackerApi();
+const care = careApi();
 
 export default function SettingsDialog({
   onClose,
@@ -152,10 +161,16 @@ export default function SettingsDialog({
 
   // API Credentials
   const [credDefs, setCredDefs] = React.useState<CredentialDefinition[]>([]);
-  const [credValues, setCredValues] = React.useState<Record<string, string>>({});
-  const [revealedFields, setRevealedFields] = React.useState<Record<string, boolean>>({});
+  const [credValues, setCredValues] = React.useState<Record<string, string>>(
+    {}
+  );
+  const [revealedFields, setRevealedFields] = React.useState<
+    Record<string, boolean>
+  >({});
   const [isSavingCreds, setIsSavingCreds] = React.useState(false);
-  const [credSaveStatus, setCredSaveStatus] = React.useState<'idle' | 'success' | 'error'>('idle');
+  const [credSaveStatus, setCredSaveStatus] = React.useState<
+    'idle' | 'success' | 'error'
+  >('idle');
 
   // Analytics
   const [analytics, setAnalytics] = React.useState<AnalyticsConsent>({
@@ -179,9 +194,13 @@ export default function SettingsDialog({
     upscaler_model: { installed: boolean; path: string; size_bytes: number };
     upscale_cache_bytes: number;
   } | null>(null);
-  const [showUpscalerDownloadModal, setShowUpscalerDownloadModal] = React.useState(false);
-  const [showPanelDownloadModal, setShowPanelDownloadModal] = React.useState(false);
-  const [cacheClearStatus, setCacheClearStatus] = React.useState<'idle' | 'cleared'>('idle');
+  const [showUpscalerDownloadModal, setShowUpscalerDownloadModal] =
+    React.useState(false);
+  const [showPanelDownloadModal, setShowPanelDownloadModal] =
+    React.useState(false);
+  const [cacheClearStatus, setCacheClearStatus] = React.useState<
+    'idle' | 'cleared'
+  >('idle');
 
   // AI Preferences
   const [upscaleFactor, setUpscaleFactor] = React.useState<string>(() => {
@@ -223,6 +242,7 @@ export default function SettingsDialog({
   React.useEffect(() => {
     if (!openModal) return;
     getAnalyticsConsent().then((c) => c && setAnalytics(c));
+    if (IS_WEB) return;
     getCredentialDefinitions().then(setCredDefs).catch(console.error);
     getApiCredentials().then(setCredValues).catch(console.error);
 
@@ -290,7 +310,9 @@ export default function SettingsDialog({
         await invoke('streaming_server_stop');
         setServerRunning(false);
       } else {
-        const res = await invoke<StreamingServerStatus>('streaming_server_start');
+        const res = await invoke<StreamingServerStatus>(
+          'streaming_server_start'
+        );
         setServerRunning(res.running);
         setServerPort(res.port);
         setServerAddrs(res.lan_addresses);
@@ -349,10 +371,32 @@ export default function SettingsDialog({
     icon: React.ElementType;
     badge?: string;
   }[] = [
-    { id: 'appearance', label: t('select_a_theme', 'Appearance'), icon: Palette },
+    {
+      id: 'appearance',
+      label: t('select_a_theme', 'Appearance'),
+      icon: Palette,
+    },
     { id: 'language', label: t('select_a_language', 'Language'), icon: Globe },
-    { id: 'credentials', label: t('api_credentials', 'API & Scrapers'), icon: KeyRound },
-    ...(!platform.mobile
+    ...(!IS_WEB
+      ? [
+          {
+            id: 'credentials' as const,
+            label: t('api_credentials', 'API & Scrapers'),
+            icon: KeyRound,
+          },
+          {
+            id: 'tracking' as const,
+            label: t('tracker_title'),
+            icon: BookCheck,
+          },
+          {
+            id: 'care' as const,
+            label: t('care_title'),
+            icon: Archive,
+          },
+        ]
+      : []),
+    ...(!platform.mobile && !IS_WEB
       ? [
           {
             id: 'streaming' as const,
@@ -368,7 +412,9 @@ export default function SettingsDialog({
           },
         ]
       : []),
-    { id: 'privacy', label: 'Privacy & Data', icon: Shield },
+    ...(!IS_WEB
+      ? [{ id: 'privacy' as const, label: 'Privacy & Data', icon: Shield }]
+      : []),
     { id: 'about', label: t('about', 'About'), icon: Info },
   ];
 
@@ -393,7 +439,7 @@ export default function SettingsDialog({
         }}
       >
         <DialogContent
-          className="w-[calc(100vw-1rem)] sm:w-[94vw] lg:w-[1100px] max-w-[1240px] h-[min(88dvh,760px)] min-h-0 p-0 gap-0 overflow-hidden flex flex-col md:flex-row bg-background border-border shadow-2xl"
+          className="w-[calc(100vw-1rem)] sm:w-[94vw] lg:w-[min(94vw,1100px)] max-w-[1240px] h-[min(88dvh,760px)] min-h-0 p-0 gap-0 overflow-hidden flex flex-col md:flex-row bg-background border-border shadow-2xl"
           showCloseButton={true}
         >
           {/* Left Sidebar (Full Height - No Top/Bottom Gap) */}
@@ -432,7 +478,16 @@ export default function SettingsDialog({
                     )}
                   >
                     <div className="flex items-center gap-2.5">
-                      {item.id !== 'streaming' && <Icon className={cn('h-4 w-4 shrink-0', isActive ? 'text-primary-foreground' : 'text-muted-foreground')} />}
+                      {item.id !== 'streaming' && (
+                        <Icon
+                          className={cn(
+                            'h-4 w-4 shrink-0',
+                            isActive
+                              ? 'text-primary-foreground'
+                              : 'text-muted-foreground'
+                          )}
+                        />
+                      )}
                       <span>{item.label}</span>
                     </div>
                     {item.badge && (
@@ -454,8 +509,12 @@ export default function SettingsDialog({
 
             {/* Sidebar Footer */}
             <div className="hidden md:flex p-3 border-t border-border/60 text-[11px] text-muted-foreground items-center justify-between shrink-0 bg-muted/10">
-              <span className="font-medium text-foreground/80">CosmicComics</span>
-              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">v3.0.0</span>
+              <span className="font-medium text-foreground/80">
+                CosmicComics
+              </span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+                v3.0.0
+              </span>
             </div>
           </aside>
 
@@ -468,13 +527,20 @@ export default function SettingsDialog({
                   {activeItem.label}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  {activeSection === 'appearance' && 'Choose your preferred color palette and accent scheme.'}
-                  {activeSection === 'language' && 'Select the display language for the user interface.'}
-                  {activeSection === 'credentials' && 'Configure private keys and tokens for comic and manga metadata providers.'}
-                  {activeSection === 'streaming' && 'Browse and read this library from a paired phone.'}
-                  {activeSection === 'ai' && 'Local page upscaling and smart panel detection.'}
-                  {activeSection === 'privacy' && 'Control telemetry and diagnostic logs collected to maintain app stability.'}
-                  {activeSection === 'about' && 'App information, wiki, and repository links.'}
+                  {activeSection === 'appearance' &&
+                    'Choose your preferred color palette and accent scheme.'}
+                  {activeSection === 'language' &&
+                    'Select the display language for the user interface.'}
+                  {activeSection === 'credentials' &&
+                    'Configure private keys and tokens for comic and manga metadata providers.'}
+                  {activeSection === 'streaming' &&
+                    'Browse and read this library from a paired phone.'}
+                  {activeSection === 'ai' &&
+                    'Local page upscaling and smart panel detection.'}
+                  {activeSection === 'privacy' &&
+                    'Control telemetry and diagnostic logs collected to maintain app stability.'}
+                  {activeSection === 'about' &&
+                    'App information, wiki, and repository links.'}
                 </p>
               </div>
             </div>
@@ -586,7 +652,8 @@ export default function SettingsDialog({
                         {t('api_credentials', 'API Credentials')}
                       </h3>
                       <p className="text-xs text-muted-foreground">
-                        Configure private keys and tokens for comic and manga metadata providers.
+                        Configure private keys and tokens for comic and manga
+                        metadata providers.
                       </p>
                     </div>
 
@@ -608,19 +675,26 @@ export default function SettingsDialog({
                   {credSaveStatus === 'success' && (
                     <div className="flex items-center gap-2 p-2.5 rounded-lg bg-green-500/10 text-green-500 text-xs border border-green-500/20">
                       <Check className="h-4 w-4" />
-                      <span>{t('saved', 'Credentials saved successfully!')}</span>
+                      <span>
+                        {t('saved', 'Credentials saved successfully!')}
+                      </span>
                     </div>
                   )}
 
                   {credSaveStatus === 'error' && (
                     <div className="flex items-center gap-2 p-2.5 rounded-lg bg-destructive/10 text-destructive text-xs border border-destructive/20">
-                      <span>{t('save_failed', 'Failed to save credentials')}</span>
+                      <span>
+                        {t('save_failed', 'Failed to save credentials')}
+                      </span>
                     </div>
                   )}
 
                   <div className="space-y-4">
                     {Object.entries(credsByProvider).map(([provider, defs]) => (
-                      <div key={provider} className="space-y-3 rounded-xl border border-border/80 p-4 bg-card shadow-2xs">
+                      <div
+                        key={provider}
+                        className="space-y-3 rounded-xl border border-border/80 p-4 bg-card shadow-2xs"
+                      >
                         <div className="flex items-center gap-2">
                           <p className="text-sm font-semibold text-foreground">
                             {provider}
@@ -685,7 +759,9 @@ export default function SettingsDialog({
                       Desktop Host for Mobile App
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Let a paired phone browse and read local books from this computer over your Wi-Fi network. Pair in Device Sync first.
+                      Let a paired phone browse and read local books from this
+                      computer over your Wi-Fi network. Pair in Device Sync
+                      first.
                     </p>
                   </div>
 
@@ -712,7 +788,9 @@ export default function SettingsDialog({
                       </span>
                       <div>
                         <p className="font-semibold text-sm">
-                          {serverRunning ? 'Desktop Host Active' : 'Desktop Host Inactive'}
+                          {serverRunning
+                            ? 'Desktop Host Active'
+                            : 'Desktop Host Inactive'}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {serverRunning
@@ -729,7 +807,6 @@ export default function SettingsDialog({
                       size="sm"
                       className="gap-2"
                     >
-
                       {serverRunning ? 'Stop Host' : 'Start Host'}
                     </Button>
                   </div>
@@ -738,8 +815,6 @@ export default function SettingsDialog({
                   {serverRunning && serverAddrs.length > 0 && (
                     <div className="space-y-3">
                       <Label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
-
-
                         CosmicComics Mobile App Connection Addresses:
                       </Label>
                       <div className="space-y-2">
@@ -748,7 +823,9 @@ export default function SettingsDialog({
                             key={url}
                             className="flex items-center justify-between p-2.5 rounded-lg bg-card border text-xs font-mono"
                           >
-                            <span className="text-sky-500 font-medium truncate mr-2">{url}</span>
+                            <span className="text-sky-500 font-medium truncate mr-2">
+                              {url}
+                            </span>
                             <Button
                               variant="ghost"
                               size="sm"
@@ -760,11 +837,7 @@ export default function SettingsDialog({
                               }}
                               title="Copy Host Address"
                             >
-                              {copiedUrl === url ? (
-                                'Copied'
-                              ) : (
-                                'Copy'
-                              )}
+                              {copiedUrl === url ? 'Copied' : 'Copy'}
                             </Button>
                           </div>
                         ))}
@@ -779,17 +852,30 @@ export default function SettingsDialog({
                     </p>
                     <div className="space-y-2 pl-1">
                       <div className="flex items-start gap-2">
-                        <span className="font-semibold text-foreground shrink-0">1.</span>
-                        <span>Ensure your phone or tablet is connected to the same Wi-Fi network as this desktop.</span>
+                        <span className="font-semibold text-foreground shrink-0">
+                          1.
+                        </span>
+                        <span>
+                          Ensure your phone or tablet is connected to the same
+                          Wi-Fi network as this desktop.
+                        </span>
                       </div>
                       <div className="flex items-start gap-2">
-                        <span className="font-semibold text-foreground shrink-0">2.</span>
-                        <span>Open Device Sync on your phone and pair with this desktop. If discovery fails, enter an address above.</span>
+                        <span className="font-semibold text-foreground shrink-0">
+                          2.
+                        </span>
+                        <span>
+                          Open Device Sync on your phone and pair with this
+                          desktop. If discovery fails, enter an address above.
+                        </span>
                       </div>
                       <div className="flex items-start gap-2">
-                        <span className="font-semibold text-foreground shrink-0">3.</span>
+                        <span className="font-semibold text-foreground shrink-0">
+                          3.
+                        </span>
                         <span className="flex items-center gap-1">
-                          Open Home on the phone and select this desktop under Library source to browse and read its books.
+                          Open Home on the phone and select this desktop under
+                          Library source to browse and read its books.
                         </span>
                       </div>
                     </div>
@@ -805,7 +891,8 @@ export default function SettingsDialog({
                       Local AI Models & Super-Resolution
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Manage local models for page upscaling and comic panel detection.
+                      Manage local models for page upscaling and comic panel
+                      detection.
                     </p>
                   </div>
 
@@ -839,7 +926,8 @@ export default function SettingsDialog({
                             Smart Panel Detection Model (YOLO)
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Detects, segments, and sequences comic panels automatically for smart-zoom guided reading.
+                            Detects, segments, and sequences comic panels
+                            automatically for smart-zoom guided reading.
                           </p>
                         </div>
                       </div>
@@ -868,7 +956,9 @@ export default function SettingsDialog({
                     {/* Actions & Settings for Panel Model */}
                     <div className="pt-3 border-t space-y-3">
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                        <p className="text-xs text-muted-foreground">Reading direction follows the reader controls.</p>
+                        <p className="text-xs text-muted-foreground">
+                          Reading direction follows the reader controls.
+                        </p>
 
                         {panelModelExists && (
                           <div className="flex items-end justify-end gap-2">
@@ -908,7 +998,8 @@ export default function SettingsDialog({
                             Real-ESRGAN page upscaling model
                           </p>
                           <p className="text-xs text-muted-foreground">
-                            Adds detail to low resolution scans and manga pages using a local model.
+                            Adds detail to low resolution scans and manga pages
+                            using a local model.
                           </p>
                         </div>
                       </div>
@@ -945,7 +1036,10 @@ export default function SettingsDialog({
                             value={upscaleFactor}
                             onValueChange={(val) => {
                               setUpscaleFactor(val);
-                              localStorage.setItem('cosmic_upscale_factor', val);
+                              localStorage.setItem(
+                                'cosmic_upscale_factor',
+                                val
+                              );
                             }}
                           >
                             <SelectTrigger className="h-8 text-xs">
@@ -958,7 +1052,10 @@ export default function SettingsDialog({
                           </Select>
                         </div>
 
-                        <p className="text-xs text-muted-foreground">The model produces 4× detail; 2× uses a high-quality downsample.</p>
+                        <p className="text-xs text-muted-foreground">
+                          The model produces 4× detail; 2× uses a high-quality
+                          downsample.
+                        </p>
                       </div>
 
                       <div className="pt-2 flex items-center justify-between text-xs text-muted-foreground">
@@ -977,7 +1074,9 @@ export default function SettingsDialog({
                             className="gap-1.5 text-xs h-8"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            {cacheClearStatus === 'cleared' ? 'Cache Cleared!' : 'Clear Cache'}
+                            {cacheClearStatus === 'cleared'
+                              ? 'Cache Cleared!'
+                              : 'Clear Cache'}
                           </Button>
 
                           {upscalerModelExists && (
@@ -998,6 +1097,17 @@ export default function SettingsDialog({
                 </div>
               )}
 
+              {/* SECTION: TRACKING */}
+              {activeSection === 'tracking' && <TrackerPanel api={tracker} />}
+
+              {/* SECTION: BACKUPS & DUPLICATES */}
+              {activeSection === 'care' && (
+                <div className="space-y-8">
+                  <BackupPanel api={care} local />
+                  <DuplicatesPanel api={care} />
+                </div>
+              )}
+
               {/* SECTION: PRIVACY & TELEMETRY */}
               {activeSection === 'privacy' && (
                 <div className="space-y-6">
@@ -1006,7 +1116,8 @@ export default function SettingsDialog({
                       Privacy & Diagnostics
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      Control telemetry and diagnostic logs collected to maintain app stability.
+                      Control telemetry and diagnostic logs collected to
+                      maintain app stability.
                     </p>
                   </div>
 
@@ -1017,7 +1128,10 @@ export default function SettingsDialog({
                         className="flex items-start justify-between gap-4 p-4 rounded-xl border bg-card"
                       >
                         <div className="space-y-1">
-                          <Label htmlFor={`analytics-${key}`} className="text-sm font-medium">
+                          <Label
+                            htmlFor={`analytics-${key}`}
+                            className="text-sm font-medium"
+                          >
                             {t(`analytics_${key}`)}
                           </Label>
                           <p className="text-xs text-muted-foreground">
@@ -1027,7 +1141,9 @@ export default function SettingsDialog({
                         <Switch
                           id={`analytics-${key}`}
                           checked={analytics[key]}
-                          onCheckedChange={(value) => changeAnalytics({ [key]: value })}
+                          onCheckedChange={(value) =>
+                            changeAnalytics({ [key]: value })
+                          }
                         />
                       </div>
                     ))}
@@ -1045,10 +1161,15 @@ export default function SettingsDialog({
                       className="h-16 w-16 aspect-square object-contain"
                     />
                     <div>
-                      <h4 className="text-base font-bold text-foreground">CosmicComics</h4>
-                      <p className="text-xs text-muted-foreground">Version 3.0.0</p>
+                      <h4 className="text-base font-bold text-foreground">
+                        CosmicComics
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        Version 3.0.0
+                      </p>
                       <p className="text-xs text-muted-foreground mt-1">
-                        High-performance comic, manga, and graphic novel reader with local AI super-resolution and streaming.
+                        High-performance comic, manga, and graphic novel reader
+                        with local AI super-resolution and streaming.
                       </p>
                     </div>
                   </div>
@@ -1058,7 +1179,9 @@ export default function SettingsDialog({
                       variant="outline"
                       size="sm"
                       className="gap-1.5"
-                      onClick={() => openUrl('https://github.com/Nytuo/CosmicComics')}
+                      onClick={() =>
+                        openUrl('https://github.com/Nytuo/CosmicComics')
+                      }
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       GitHub Repository
@@ -1067,7 +1190,9 @@ export default function SettingsDialog({
                       variant="outline"
                       size="sm"
                       className="gap-1.5"
-                      onClick={() => openUrl('https://github.com/Nytuo/CosmicComics/wiki')}
+                      onClick={() =>
+                        openUrl('https://github.com/Nytuo/CosmicComics/wiki')
+                      }
                     >
                       <ExternalLink className="h-3.5 w-3.5" />
                       Wiki & Documentation

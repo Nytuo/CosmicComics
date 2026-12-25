@@ -1,9 +1,9 @@
-import { PanelRect } from '@/API/TauriAPI';
+import type { Panel } from '@/API/TauriAPI';
 
 interface ViewerPanelDebugOverlayProps {
   smartPanelMode: boolean;
   showDebugOverlay: boolean;
-  panels: PanelRect[];
+  panels: Panel[];
   imageOne: string | null;
   VIV_On: boolean;
   webToonMode: boolean;
@@ -63,19 +63,12 @@ export default function ViewerPanelDebugOverlay({
         ) as HTMLImageElement;
         if (!imgEl) return null;
 
-        const naturalW = imgEl.naturalWidth;
-        const naturalH = imgEl.naturalHeight;
-        if (naturalW === 0 || naturalH === 0) return null;
-
         const displayW = imgEl.offsetWidth;
         const displayH = imgEl.offsetHeight;
-        const scaleX = displayW / naturalW;
-        const scaleY = displayH / naturalH;
-
-        const panelDisplayX = panel.x * scaleX;
-        const panelDisplayY = panel.y * scaleY;
-        const panelDisplayW = panel.w * scaleX;
-        const panelDisplayH = panel.h * scaleY;
+        const panelDisplayX = panel.x * displayW;
+        const panelDisplayY = panel.y * displayH;
+        const panelDisplayW = panel.w * displayW;
+        const panelDisplayH = panel.h * displayH;
 
         const isActive = idx === currentPanelIndex;
 

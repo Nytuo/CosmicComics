@@ -1,4 +1,6 @@
-import { invoke } from '@tauri-apps/api/core';
+import { rememberRead } from '@/lib/lastRead.ts';
+import { isIncognito } from '@/lib/incognito';
+import { invoke, isServerItem } from '@/lib/backend';
 import type {
   DisplayBook,
   DisplaySeries,
@@ -48,6 +50,15 @@ export const updateBookStatusAll = async (
     payload: { set_to: setTo, title },
   });
 };
+
+/** Marks every book of a series. Servers find it by id, the app by title. */
+export const updateSeriesStatus = async (
+  setTo: string,
+  series: { id: string; title: string }
+): Promise<void> =>
+  isServerItem(series.id)
+    ? invoke('update_series_status', { setTo, seriesId: series.id })
+    : updateBookStatusAll(setTo, series.title);
 
 export const updateBookStatusOne = async (
   setTo: string,
@@ -138,11 +149,35 @@ export const getFieldSchema = async (
   return await invoke('get_field_schema', { providerId, itemType });
 };
 
-export const updateReadingProgress = async (
-  bookId: string,
-  pageNumber: number
+/** What reading does by itself, which incognito leaves out. */
+export const markWhileReading = async (
+  setTo: 'read' | 'reading',
+  bookId: string
 ): Promise<void> => {
-  return await invoke('update_reading_progress', { bookId, pageNumber });
+  if (!isIncognito()) await updateBookStatusOne(setTo, bookId);
+};
+
+export const updateReadingProgress = async (
+  ...place: Parameters<typeof setReadingProgress>
+): Promise<void> => {
+  if (isIncognito()) return;
+  rememberRead(place[0]);
+  await setReadingProgress(...place);
+};
+
+export const setReadingProgress = async (
+  bookId: string,
+  pageNumber: number,
+  pageCount?: number,
+  /** The panel on screen, in guided view. */
+  panel: number | null = null
+): Promise<void> => {
+  return await invoke('update_reading_progress', {
+    bookId,
+    pageNumber,
+    pageCount,
+    panel,
+  });
 };
 
 export const fillBlankImages = async (): Promise<void> => {
@@ -387,76 +422,6 @@ export const insertMarvelUnlimitedBookToDB = async (
     savedPath,
   });
 };
-export const mangadexAuthenticate = async (
-  username: string,
-  password: string,
-  clientId: string,
-  clientSecret: string
-): Promise<unknown> => {
-  return await invoke('mangadex_authenticate', {
-    username,
-    password,
-    clientId,
-    clientSecret,
-  });
-};
-
-export const loadSavedMangadexTokens = async (): Promise<unknown> => {
-  return await invoke('load_saved_mangadex_tokens');
-};
-
-export const clearSavedMangadexTokens = async (): Promise<void> => {
-  return await invoke('clear_saved_mangadex_tokens');
-};
-
-export const hasSavedMangadexTokens = async (): Promise<boolean> => {
-  return await invoke('has_saved_mangadex_tokens');
-};
-
-export const searchMangadexManga = async (query: string): Promise<unknown> => {
-  return await invoke('search_mangadex_manga', { query });
-};
-
-export const getMangadexMangaDetails = async (
-  mangaId: string
-): Promise<unknown> => {
-  return await invoke('get_mangadex_manga_details', { mangaId });
-};
-
-export const getMangadexChapters = async (
-  mangaId: string,
-  language?: string
-): Promise<unknown> => {
-  return await invoke('get_mangadex_chapters', { mangaId, language });
-};
-
-export const downloadMangadexChapter = async (request: {
-  chapterId: string;
-  chapterTitle: string;
-  mangaId: string;
-  mangaTitle: string;
-  savePath?: string;
-  dataQuality?: string;
-}): Promise<string> => {
-  return await invoke('download_mangadex_chapter', { request });
-};
-
-export const getMangadexRecentlyUpdated = async (): Promise<unknown> => {
-  return await invoke('get_mangadex_recently_updated');
-};
-
-export const insertMangadexBookToDB = async (
-  manga: unknown,
-  chapter: unknown,
-  savedPath: string
-): Promise<void> => {
-  return await invoke('insert_mangadex_book_to_db', {
-    manga,
-    chapter,
-    savedPath,
-  });
-};
-
 export const searchGetcomics = async (query: string): Promise<unknown> => {
   return await invoke('search_getcomics', { query });
 };
@@ -700,39 +665,20 @@ export const listImagesInDirectory = async (
   return await invoke('list_images_in_directory', { path });
 };
 
-export interface PanelRect {
+/** A panel, in shares of its page. */
+export interface Panel {
   x: number;
   y: number;
   w: number;
   h: number;
 }
 
-export const detectPanels = async (
-  page: string,
-  method: string,
-  mangaMode: boolean,
-  bookPath?: string
-): Promise<PanelRect[]> => {
-  return await invoke('detect_panels', { page, method, mangaMode, bookPath });
-};
-
-export const detectPanelsBatch = async (
-  pages: string[],
-  method: string,
-  mangaMode: boolean,
-  bookPath?: string
-): Promise<void> => {
-  return await invoke('detect_panels_batch', {
-    pages,
-    method,
-    mangaMode,
-    bookPath,
-  });
-};
-
-export const clearPanelCache = async (): Promise<void> => {
-  return await invoke('clear_panel_cache');
-};
+/** The panels of a page in reading order, wherever the book is. */
+export const getPanels = (
+  path: string,
+  page: number,
+  rtl: boolean
+): Promise<Panel[]> => invoke('get_panels', { path, page, rtl });
 
 export const createScanPath = async (
   name: string,

@@ -55,6 +55,8 @@ targets:
         CFBundleVersion: "3.0.0"
     entitlements:
       path: cosmiccomics_iOS/cosmiccomics_iOS.entitlements
+      properties:
+        com.apple.security.application-groups: [group.fr.nytuo.cosmiccomics]
     scheme:
       environmentVariables:
         RUST_BACKTRACE: full
@@ -62,6 +64,8 @@ targets:
     settings:
       base:
         ENABLE_BITCODE: false
+        SWIFT_VERSION: "5.0"
+        DEVELOPMENT_TEAM: U5WGLFU24B
         ARCHS: [arm64]
         VALID_ARCHS: arm64 
         LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
@@ -72,6 +76,7 @@ targets:
     dependencies:
       - framework: libapp.a
         embed: false
+      - target: CosmicWidget
       - sdk: CoreGraphics.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
@@ -79,6 +84,7 @@ targets:
       - sdk: Security.framework
       - sdk: UIKit.framework
       - sdk: WebKit.framework
+      - sdk: WidgetKit.framework
     preBuildScripts:
       - script: npm run -- tauri ios xcode-script -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}
         name: Build Rust Code
@@ -86,3 +92,31 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  # The home screen widget. Its bundle version has to be the one of the app.
+  CosmicWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CosmicWidget
+    info:
+      path: CosmicWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Cosmic Comics
+        CFBundleShortVersionString: 3.0.0
+        CFBundleVersion: "3.0.0"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: CosmicWidget/CosmicWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.fr.nytuo.cosmiccomics]
+    settings:
+      base:
+        PRODUCT_NAME: CosmicWidget
+        PRODUCT_BUNDLE_IDENTIFIER: fr.nytuo.cosmiccomics.widget
+        SWIFT_VERSION: "5.0"
+        DEVELOPMENT_TEAM: U5WGLFU24B
+        SKIP_INSTALL: true
+    dependencies:
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework

@@ -1,6 +1,12 @@
 import * as React from 'react';
 import { Spinner } from '@/components/ui/spinner.tsx';
-import { prefetchCropped, useCroppedSrc } from '../shared/useCroppedSrc.ts';
+import {
+  prefetchPage,
+  usePageImage,
+  useSettled,
+  type PageEdits,
+} from '../shared/usePageImage.ts';
+import type { Panel } from '@/API/TauriAPI';
 import type { FitMode, PageTransition } from '../shared/readerPrefs.ts';
 import { buildGroups, groupOf } from './spreads.ts';
 
@@ -26,6 +32,7 @@ type Gesture =
     };
 
 const MAX_ZOOM = 5;
+const FOCUS_FILL = 0.96;
 const DOUBLE_TAP_MS = 260;
 const TAP_SLOP = 10;
 const TAP_MAX_MS = 350;
@@ -49,10 +56,14 @@ interface PagedStageProps {
   fit: FitMode;
   transition: PageTransition;
   tapZones: boolean;
-  cropBorders: boolean;
+  edits: PageEdits;
   spread: boolean;
   coverAlone: boolean;
   endSlide: React.ReactNode;
+  /** In guided view, the panel to fill the screen with. */
+  focus?: Panel | null;
+  /** In guided view, moves by a panel; `false` when the page is to be turned. */
+  step?: (direction: 1 | -1) => boolean;
   onToggleChrome: () => void;
   onTurned?: () => void;
   onZoomChange?: (zoomed: boolean) => void;
@@ -92,20 +103,37 @@ function clampBox(box: Box, size: Size, cw: number, ch: number): Box {
   };
 }
 
+/** Brings a panel to the middle of the screen, as large as it fits. */
+function focusBox(panel: Panel, size: Size, cw: number, ch: number): Box {
+  const w = panel.w * size.w;
+  const h = panel.h * size.h;
+  const page = Math.min(cw / size.w, ch / size.h);
+  const s = Math.min(
+    (cw * FOCUS_FILL) / w,
+    (ch * FOCUS_FILL) / h,
+    page * MAX_ZOOM
+  );
+  return {
+    s,
+    x: cw / 2 - (panel.x * size.w + w / 2) * s,
+    y: ch / 2 - (panel.y * size.h + h / 2) * s,
+  };
+}
+
 function PageImage({
   src,
-  crop,
+  edits,
   box,
   smooth,
   onNatural,
 }: {
   src: string;
-  crop: boolean;
+  edits: PageEdits;
   box: { x: number; y: number; w: number; h: number } | null;
   smooth: boolean;
   onNatural: (size: Size) => void;
 }) {
-  const shown = useCroppedSrc(src, crop);
+  const shown = usePageImage(src, edits);
   return (
     <img
       src={shown ?? src}
@@ -134,14 +162,14 @@ function PageImage({
 
 function Slide({
   srcs,
-  crop,
+  edits,
   block,
   pageSizes,
   smooth,
   onNatural,
 }: {
   srcs: { page: number; src: string }[];
-  crop: boolean;
+  edits: PageEdits;
   block: (Box & Size) | null;
   pageSizes: (Size | undefined)[];
   smooth: boolean;
@@ -176,7 +204,7 @@ function Slide({
         <PageImage
           key={page}
           src={src}
-          crop={crop}
+          edits={edits}
           box={boxes[at]}
           smooth={smooth}
           onNatural={(size) => onNatural(page, size)}
@@ -194,15 +222,18 @@ export default function PagedStage({
   fit,
   transition,
   tapZones,
-  cropBorders,
+  edits: wanted,
   spread,
   coverAlone,
   endSlide,
+  focus = null,
+  step,
   onToggleChrome,
   onTurned,
   onZoomChange,
   handleRef,
 }: PagedStageProps) {
+  const edits = useSettled(wanted);
   const host = React.useRef<HTMLDivElement>(null);
   const track = React.useRef<HTMLDivElement>(null);
   const [container, setContainer] = React.useState({ w: 0, h: 0 });
@@ -264,16 +295,21 @@ export default function PagedStage({
       if (i === index && view?.index === index) {
         return { x: view.x, y: view.y, s: view.s, ...size };
       }
+      if (i === index && focus) {
+        return { ...focusBox(focus, size, container.w, container.h), ...size };
+      }
       const align = i === index ? arrival.align : i < index ? 'end' : 'start';
       return {
         ...baseBox(size, container.w, container.h, fit, rtl, align),
         ...size,
       };
     },
-    [sizes, container, index, view, arrival.align, fit, rtl]
+    [sizes, container, index, view, focus, arrival.align, fit, rtl]
   );
 
   const current = boxFor(index);
+  // On a panel, and not moved by hand since.
+  const guided = !!focus && view?.index !== index;
   const baseScale = React.useMemo(() => {
     const size = sizes[index];
     return size && container.w
@@ -290,11 +326,10 @@ export default function PagedStage({
     for (let g = index - PRELOAD_BEHIND; g <= index + PRELOAD_AHEAD; g++) {
       if (g === index) continue;
       for (const p of groups[g] ?? []) {
-        if (cropBorders) prefetchCropped(pages[p]);
-        else new Image().src = pages[p];
+        prefetchPage(pages[p], edits);
       }
     }
-  }, [index, groups, pages, cropBorders]);
+  }, [index, groups, pages, edits]);
 
   const fadeNext = React.useRef(false);
   React.useLayoutEffect(() => {
@@ -313,9 +348,18 @@ export default function PagedStage({
     current,
     baseScale,
     sizes,
+    guided,
   });
   React.useLayoutEffect(() => {
-    latest.current = { index, total, container, current, baseScale, sizes };
+    latest.current = {
+      index,
+      total,
+      container,
+      current,
+      baseScale,
+      sizes,
+      guided,
+    };
   });
 
   const commitView = React.useCallback((box: Box, animate = false) => {
@@ -373,6 +417,11 @@ export default function PagedStage({
         index: at,
         sizes: all,
       } = latest.current;
+      if (step) {
+        setView(null);
+        if (!step(direction)) finishTurn(at + direction, true);
+        return;
+      }
       const size = all[at];
       if (box && size) {
         const h = size.h * box.s;
@@ -391,7 +440,7 @@ export default function PagedStage({
       }
       finishTurn(at + direction, true);
     },
-    [animating, commitView, finishTurn]
+    [animating, commitView, finishTurn, step]
   );
 
   const resetZoom = React.useCallback(() => setView(null), []);
@@ -431,7 +480,7 @@ export default function PagedStage({
     const { x, y, rect } = localPoint(event);
     const { tapZones: zones, rtl: reversed } = settings.current;
     const { current: box, baseScale: base, container: c } = latest.current;
-    const isZoomed = !!box && box.s > base * 1.04;
+    const isZoomed = !!box && box.s > base * 1.04 && !latest.current.guided;
     const ratio = x / rect.width;
     const inCenter = ratio > SIDE_ZONE && ratio < 1 - SIDE_ZONE;
     const now = event.timeStamp;
@@ -447,11 +496,13 @@ export default function PagedStage({
       lastTap.current = null;
       if (isZoomed) {
         const size = latest.current.sizes[latest.current.index];
-        if (size) {
+        if (step) {
+          setView(null);
+        } else if (size) {
           commitView(baseBox(size, c.w, c.h, fit, reversed, 'start'), true);
         }
       } else {
-        zoomAt(x, y, base * 2.5, true);
+        zoomAt(x, y, Math.max(base * 2.5, (box?.s ?? 0) * 1.5), true);
       }
       return;
     }
@@ -546,8 +597,9 @@ export default function PagedStage({
       const totalX = event.clientX - g.x;
       const totalY = event.clientY - g.y;
       window.clearTimeout(chromeTimer.current);
-      const wide = !!box && !!size && size.w * box.s > c.w + 1;
-      const tall = !!box && !!size && size.h * box.s > c.h + 1;
+      const free = !!box && !!size && !latest.current.guided;
+      const wide = free && size.w * box.s > c.w + 1;
+      const tall = free && size.h * box.s > c.h + 1;
       const horizontal = Math.abs(totalX) >= Math.abs(totalY);
       let canPanX = false;
       if (horizontal && wide && box && size) {
@@ -623,7 +675,8 @@ export default function PagedStage({
       const commit =
         !cancelled && (flick || Math.abs(moved) > c.w * COMMIT_RATIO);
       const direction = (flick ? velocity : moved) * dir < 0 ? 1 : -1;
-      finishTurn(commit ? at + direction : at, true);
+      if (commit && step?.(direction)) finishTurn(at, true);
+      else finishTurn(commit ? at + direction : at, true);
     }
   };
 
@@ -645,7 +698,7 @@ export default function PagedStage({
         );
         return;
       }
-      if (box.s > base * 1.04) {
+      if (box.s > base * 1.04 && !latest.current.guided) {
         commitView({
           ...box,
           x: box.x - event.deltaX,
@@ -707,12 +760,12 @@ export default function PagedStage({
                   page: p,
                   src: pages[p],
                 }))}
-                crop={cropBorders}
+                edits={edits}
                 block={boxFor(i)}
                 pageSizes={(rtl ? [...groups[i]].reverse() : groups[i]).map(
                   (p) => pageSizes[p]
                 )}
-                smooth={smooth && i === index}
+                smooth={(smooth || (!!step && !view)) && i === index}
                 onNatural={(p, size) =>
                   setPageSizes((prev) =>
                     prev[p]?.w === size.w && prev[p]?.h === size.h
@@ -720,6 +773,19 @@ export default function PagedStage({
                       : { ...prev, [p]: size }
                   )
                 }
+              />
+            )}
+            {i === index && guided && current && (
+              <div
+                className="pointer-events-none absolute"
+                style={{
+                  left: current.x + focus.x * current.w * current.s,
+                  top: current.y + focus.y * current.h * current.s,
+                  width: focus.w * current.w * current.s,
+                  height: focus.h * current.h * current.s,
+                  boxShadow: '0 0 0 200vmax rgb(0 0 0 / 0.7)',
+                  transition: 'all 250ms ease-out',
+                }}
               />
             )}
           </div>

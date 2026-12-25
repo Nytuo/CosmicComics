@@ -1,4 +1,4 @@
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@/lib/backend';
 
 export function resolveImageUrl(
   url: string | null | undefined

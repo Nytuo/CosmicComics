@@ -1,8 +1,9 @@
 import * as React from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc, isServerItem } from '@/lib/backend';
 import { listen } from '@tauri-apps/api/event';
 import * as TauriAPI from '@/API/TauriAPI';
 import { extractBook } from '@/utils/bookPages.ts';
+import { pageWidth } from '@/components/viewer/shared/readerPrefs.ts';
 
 export interface BookPages {
   status: 'loading' | 'ready' | 'error';
@@ -83,10 +84,11 @@ function loadBook(bookPath: string, onProgress: Progress): Promise<Loaded> {
       const files = await resolveFiles(bookPath, basePath, isDir, report);
       if (files.length === 0) throw new Error('no-images-to-load');
       const dir = isDir ? bookPath : `${basePath}/current_book`;
-      const bust = Date.now();
+      const width = isServerItem(bookPath) ? pageWidth() : null;
+      const query = `?v=${Date.now()}${width ? `&w=${width}` : ''}`;
       return {
         pages: files.map(
-          (file) => `${convertFileSrc(`${dir}/${file}`)}?v=${bust}`
+          (file) => `${convertFileSrc(`${dir}/${file}`)}${query}`
         ),
       };
     } finally {

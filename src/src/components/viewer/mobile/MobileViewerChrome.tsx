@@ -5,6 +5,7 @@ import {
   ArrowLeftRight,
   ArrowRightLeft,
   Bookmark,
+  Languages,
   LayoutGrid,
   Moon,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ interface MobileViewerChromeProps {
   onOpenPages: () => void;
   onCycleMode: () => void;
   onToggleNight: () => void;
+  onOpenText: () => void;
   onOpenSettings: () => void;
   onScrub: (index: number) => void;
 }
@@ -57,6 +59,7 @@ export default function MobileViewerChrome({
   onOpenPages,
   onCycleMode,
   onToggleNight,
+  onOpenText,
   onOpenSettings,
   onScrub,
 }: MobileViewerChromeProps) {
@@ -87,6 +90,13 @@ export default function MobileViewerChrome({
       icon: Moon,
       onClick: onToggleNight,
       active: nightOn,
+    },
+    {
+      id: 'text',
+      label: t('page_text'),
+      icon: Languages,
+      onClick: onOpenText,
+      active: false,
     },
     {
       id: 'settings',
@@ -181,7 +191,7 @@ export default function MobileViewerChrome({
             {rtl ? page + 1 : lastIndex + 1}
           </span>
         </div>
-        <div className="mt-1 grid grid-cols-4 gap-1">
+        <div className="mt-1 grid auto-cols-fr grid-flow-col gap-1">
           {tools.map(({ id, label, icon: Icon, onClick, active }) => (
             <button
               key={id}
@@ -193,7 +203,7 @@ export default function MobileViewerChrome({
               )}
             >
               <Icon className={cn('size-5', active && 'fill-current')} />
-              <span className="max-w-full truncate px-1">{label}</span>
+              <span className="line-clamp-2 text-center">{label}</span>
             </button>
           ))}
         </div>

@@ -42,7 +42,7 @@ export function ReadingProgressCard({
               defaultValue={book.reading_progress?.last_page ?? 0}
               className="w-24"
               onBlur={async (e) => {
-                await TauriAPI.updateReadingProgress(
+                await TauriAPI.setReadingProgress(
                   book.id,
                   parseInt(e.target.value)
                 ).catch((err) => {

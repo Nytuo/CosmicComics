@@ -1,103 +1,12 @@
 // Settings-related Tauri commands
 use crate::commands::state::AppState;
-use serde::{Deserialize, Serialize};
+use crate::providers::credentials::{all_credential_definitions, CredentialDefinition};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use tauri::State;
 use tracing::{error, info, warn};
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct CredentialDefinition {
-    pub key: String,
-    pub label: String,
-    pub description: String,
-    pub is_secret: bool,
-    pub provider: String,
-}
-
-fn all_credential_definitions() -> Vec<CredentialDefinition> {
-    vec![
-        CredentialDefinition {
-            key: "marvel_public_key".into(),
-            label: "Marvel Public Key".into(),
-            description: "Marvel API public key (developer.marvel.com)".into(),
-            is_secret: false,
-            provider: "Marvel".into(),
-        },
-        CredentialDefinition {
-            key: "marvel_private_key".into(),
-            label: "Marvel Private Key".into(),
-            description: "Marvel API private key — keep this secret".into(),
-            is_secret: true,
-            provider: "Marvel".into(),
-        },
-        CredentialDefinition {
-            key: "google_books_api_key".into(),
-            label: "Google Books API Key".into(),
-            description: "Google Books API key (console.cloud.google.com)".into(),
-            is_secret: true,
-            provider: "Google Books".into(),
-        },
-        CredentialDefinition {
-            key: "comicvine_api_key".into(),
-            label: "ComicVine API Key".into(),
-            description: "Used by the library organizer to match comic volumes".into(),
-            is_secret: true,
-            provider: "ComicVine".into(),
-        },
-        CredentialDefinition {
-            key: "metron_api_key".into(),
-            label: "Metron API Token".into(),
-            description: "API token generated from your metron.cloud account page — takes precedence over username/password when set".into(),
-            is_secret: true,
-            provider: "Metron".into(),
-        },
-        CredentialDefinition {
-            key: "metron_username".into(),
-            label: "Metron Username".into(),
-            description: "Your Metron.cloud account username".into(),
-            is_secret: false,
-            provider: "Metron".into(),
-        },
-        CredentialDefinition {
-            key: "metron_password".into(),
-            label: "Metron Password".into(),
-            description: "Your Metron.cloud account password".into(),
-            is_secret: true,
-            provider: "Metron".into(),
-        },
-        CredentialDefinition {
-            key: "mangadex_client_id".into(),
-            label: "MangaDex Client ID".into(),
-            description: "MangaDex personal client ID (mangadex.org/settings)".into(),
-            is_secret: false,
-            provider: "MangaDex".into(),
-        },
-        CredentialDefinition {
-            key: "mangadex_client_secret".into(),
-            label: "MangaDex Client Secret".into(),
-            description: "MangaDex personal client secret — keep this secret".into(),
-            is_secret: true,
-            provider: "MangaDex".into(),
-        },
-        CredentialDefinition {
-            key: "mangadex_username".into(),
-            label: "MangaDex Username".into(),
-            description: "Your MangaDex account username".into(),
-            is_secret: false,
-            provider: "MangaDex".into(),
-        },
-        CredentialDefinition {
-            key: "mangadex_password".into(),
-            label: "MangaDex Password".into(),
-            description: "Your MangaDex account password".into(),
-            is_secret: true,
-            provider: "MangaDex".into(),
-        },
-    ]
-}
 
 pub async fn load_credentials_into_state(state: &AppState) -> Result<(), String> {
     let config = state.config.lock().await;
@@ -132,10 +41,6 @@ pub async fn load_credentials_into_state(state: &AppState) -> Result<(), String>
             "metron_api_key" => creds.metron_api_key = value.clone(),
             "metron_username" => creds.metron_username = value.clone(),
             "metron_password" => creds.metron_password = value.clone(),
-            "mangadex_client_id" => creds.mangadex_client_id = value.clone(),
-            "mangadex_client_secret" => creds.mangadex_client_secret = value.clone(),
-            "mangadex_username" => creds.mangadex_username = value.clone(),
-            "mangadex_password" => creds.mangadex_password = value.clone(),
             _ => {}
         }
     }
@@ -205,10 +110,6 @@ pub async fn save_api_credentials(
             "metron_api_key" => creds.metron_api_key = value.clone(),
             "metron_username" => creds.metron_username = value.clone(),
             "metron_password" => creds.metron_password = value.clone(),
-            "mangadex_client_id" => creds.mangadex_client_id = value.clone(),
-            "mangadex_client_secret" => creds.mangadex_client_secret = value.clone(),
-            "mangadex_username" => creds.mangadex_username = value.clone(),
-            "mangadex_password" => creds.mangadex_password = value.clone(),
             _ => {}
         }
     }

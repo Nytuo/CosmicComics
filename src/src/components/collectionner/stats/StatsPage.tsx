@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   BookCheck,
   BookOpen,
+  CalendarHeart,
   Clock,
   Flame,
   Gauge,
@@ -39,6 +40,9 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
 import { ToasterHandler } from '@/components/common/ToasterHandler.tsx';
 import * as StatsAPI from '@/API/StatsAPI';
 import type { StatsOverview } from '@/API/StatsAPI';
+import type { CosmicServerInfo } from '@/API/CosmicAPI';
+import { cosmicServers } from '@/lib/backend';
+import { IS_WEB } from '@/lib/platform';
 import * as JellyfinAPI from '@/API/JellyfinAPI';
 import {
   ActivityChart,
@@ -56,6 +60,7 @@ import {
   weekdayNames,
 } from './format.ts';
 import { useChartPalette } from './palette.ts';
+import YearDialog from './YearDialog.tsx';
 
 type Range = '30' | '90' | '365';
 type Metric = 'time' | 'pages' | 'books';
@@ -63,11 +68,17 @@ type Metric = 'time' | 'pages' | 'books';
 const ALL = 'all';
 const LOCAL = 'local';
 const JELLYFIN = 'jellyfin';
+const COSMIC = 'cosmic';
 const SERVER_PREFIX = 'jf:';
+const COSMIC_PREFIX = 'cosmic:';
 
 function scopeToQuery(scope: string): [StatsAPI.StatsSource, string] {
   if (scope === LOCAL) return ['local', ''];
   if (scope === JELLYFIN) return ['jellyfin', ''];
+  if (scope === COSMIC) return ['cosmic', ''];
+  if (scope.startsWith(COSMIC_PREFIX)) {
+    return ['cosmic', scope.slice(COSMIC_PREFIX.length)];
+  }
   if (scope.startsWith(SERVER_PREFIX)) {
     return ['jellyfin', scope.slice(SERVER_PREFIX.length)];
   }
@@ -111,6 +122,7 @@ export default function StatsPage() {
   const [servers, setServers] = React.useState<
     JellyfinAPI.JellyfinServerInfo[]
   >([]);
+  const [cosmic, setCosmic] = React.useState<CosmicServerInfo[]>([]);
   const [scope, setScope] = React.useState(
     () => localStorage.getItem('stats.scope') ?? ALL
   );
@@ -122,6 +134,7 @@ export default function StatsPage() {
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
+  const [yearOpen, setYearOpen] = React.useState(false);
   const requestId = React.useRef(0);
   const locale = i18n.language;
 
@@ -129,6 +142,7 @@ export default function StatsPage() {
     JellyfinAPI.listServers()
       .then(setServers)
       .catch(() => setServers([]));
+    cosmicServers().then(setCosmic);
   }, []);
 
   const load = React.useCallback(
@@ -237,26 +251,44 @@ export default function StatsPage() {
           <p className="text-muted-foreground">{t('stats_subtitle')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Select value={scope} onValueChange={setScope}>
-            <SelectTrigger size="sm" className="w-52">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>{t('stats_source_all')}</SelectItem>
-              <SelectItem value={LOCAL}>{t('filter_source_local')}</SelectItem>
-              {servers.length > 0 && (
-                <SelectItem value={JELLYFIN}>
-                  {t('stats_source_jellyfin')}
+          <YearDialog open={yearOpen} onOpenChange={setYearOpen} />
+          <Button size="sm" onClick={() => setYearOpen(true)}>
+            <CalendarHeart className="h-4 w-4" />
+            {t('year_open')}
+          </Button>
+          {!IS_WEB && (
+            <Select value={scope} onValueChange={setScope}>
+              <SelectTrigger size="sm" className="w-52">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t('stats_source_all')}</SelectItem>
+                <SelectItem value={LOCAL}>
+                  {t('filter_source_local')}
                 </SelectItem>
-              )}
-              {servers.length > 1 &&
-                servers.map((s) => (
-                  <SelectItem key={s.id} value={`${SERVER_PREFIX}${s.id}`}>
-                    {s.name} · {s.user_name}
+                {servers.length > 0 && (
+                  <SelectItem value={JELLYFIN}>
+                    {t('stats_source_jellyfin')}
                   </SelectItem>
-                ))}
-            </SelectContent>
-          </Select>
+                )}
+                {servers.length > 1 &&
+                  servers.map((s) => (
+                    <SelectItem key={s.id} value={`${SERVER_PREFIX}${s.id}`}>
+                      {s.name} · {s.user_name}
+                    </SelectItem>
+                  ))}
+                {cosmic.length > 0 && (
+                  <SelectItem value={COSMIC}>{t('server_servers')}</SelectItem>
+                )}
+                {cosmic.length > 1 &&
+                  cosmic.map((s) => (
+                    <SelectItem key={s.id} value={`${COSMIC_PREFIX}${s.id}`}>
+                      {s.name} · {s.user.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+          )}
           <Select value={range} onValueChange={(v) => setRange(v as Range)}>
             <SelectTrigger size="sm" className="w-36">
               <SelectValue />

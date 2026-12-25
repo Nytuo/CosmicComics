@@ -8,16 +8,36 @@ import {
   ImageIcon,
   Info,
   LibraryBig,
+  ListOrdered,
+  ScanText,
+  LogOut,
+  Plus,
   Lightbulb,
   RefreshCcw,
   Settings,
+  Sparkles,
+  VenetianMask,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { IS_WEB, signOut, webUser } from '@/lib/platform';
+import { canEdit } from '@/lib/backend';
+import { useIncognito } from '@/lib/incognito.ts';
+import { useArrangement } from '@/components/collectionner/home/homeLayout.ts';
 import { usePlatform } from '@/hooks/use-platform.ts';
 import { useForceOffline } from '@/API/forceOffline.ts';
-import { invalidateJellyfinCache } from '@/API/jellyfinLibrary.ts';
-import MobileBottomNav, { type MobileSection } from './MobileBottomNav.tsx';
+import {
+  invalidateJellyfinCache,
+  jellyfinRef,
+  navFor,
+  type JellyfinNav,
+} from '@/API/jellyfinLibrary.ts';
+import type { DisplayBook } from '@/interfaces/IDisplayBook.ts';
+import { resumeBook, useLastBook } from '@/lib/lastBook.ts';
+import MobileBottomNav, {
+  type MainAction,
+  type MobileSection,
+} from './MobileBottomNav.tsx';
 import MobileTopBar from './MobileTopBar.tsx';
 import ActionSheet, { type SheetAction } from './ActionSheet.tsx';
 
@@ -36,6 +56,10 @@ interface MobileShellProps {
   onOpenAbout: () => void;
   onOpenSync: () => void;
   onOpenLibraries: () => void;
+  onOpenLists: () => void;
+  onOpenShelf: (id: string) => void;
+  onOpenText: () => void;
+  onOpenJellyfin: (nav: JellyfinNav) => void;
   onExtractMissingImages: () => void;
   children: React.ReactNode;
 }
@@ -58,13 +82,21 @@ export default function MobileShell({
   onOpenAbout,
   onOpenSync,
   onOpenLibraries,
+  onOpenLists,
+  onOpenShelf,
+  onOpenText,
+  onOpenJellyfin,
   onExtractMissingImages,
   children,
 }: MobileShellProps) {
   const { t } = useTranslation();
   const platform = usePlatform();
+  const [incognito, setIncognito] = useIncognito();
+  const { layout, lists } = useArrangement();
   const [createOpen, setCreateOpen] = React.useState(false);
   const [moreOpen, setMoreOpen] = React.useState(false);
+  const [opening, setOpening] = React.useState(false);
+  const last = useLastBook();
   const [forceOffline, setForceOffline] = useForceOffline();
 
   const createActions: SheetAction[] = [
@@ -74,23 +106,70 @@ export default function MobileShell({
       description: t('nav_import_hint'),
       icon: FileUp,
       tone: 'accent',
+      hidden: IS_WEB,
       onSelect: onImport,
     },
     {
       id: 'manual',
       label: t('add_a_new_manual_book'),
       icon: FilePlus2,
+      hidden: !canEdit(null),
       onSelect: onAddManual,
     },
   ];
 
+  const canCreate = createActions.some((action) => !action.hidden);
+
+  const resume = async (book: NonNullable<typeof last>) => {
+    setOpening(true);
+    try {
+      await resumeBook(book);
+    } catch {
+      // The page of the book says what is wrong, and lets the reader sign in.
+      setOpening(false);
+      const ref = jellyfinRef(book as DisplayBook);
+      if (ref) onOpenJellyfin(navFor(ref, book.title));
+    }
+  };
+
+  let main: MainAction | undefined;
+  if (last)
+    main = {
+      icon: 'resume',
+      label: `${t('nav_resume')}: ${last.title}`,
+      busy: opening,
+      onPress: () => resume(last),
+    };
+  else if (canCreate)
+    main = {
+      icon: 'add',
+      label: t('nav_create'),
+      onPress: () => setCreateOpen(true),
+    };
+
   const moreActions: SheetAction[] = [
+    ...layout.menu
+      .flatMap((id) => lists.filter((l) => l.id === id))
+      .map((list) => ({
+        id: list.id,
+        label: list.name,
+        icon: list.filter ? Sparkles : ListOrdered,
+        onSelect: () => onOpenShelf(list.id),
+      })),
+    {
+      id: 'incognito',
+      label: t('incognito'),
+      description: t('incognito_hint'),
+      icon: VenetianMask,
+      toggle: { checked: incognito, onCheckedChange: setIncognito },
+    },
     {
       id: 'sync',
       label: t('sync_title'),
       description: t('sync_hint'),
       icon: RefreshCcw,
       tone: 'accent',
+      hidden: IS_WEB,
       onSelect: onOpenSync,
     },
     {
@@ -99,6 +178,18 @@ export default function MobileShell({
       description: t('nav_libraries_hint'),
       icon: LibraryBig,
       onSelect: onOpenLibraries,
+    },
+    {
+      id: 'lists',
+      label: t('lists'),
+      icon: ListOrdered,
+      onSelect: onOpenLists,
+    },
+    {
+      id: 'text',
+      label: t('dialogue_search'),
+      icon: ScanText,
+      onSelect: onOpenText,
     },
     {
       id: 'bookmarks',
@@ -118,6 +209,7 @@ export default function MobileShell({
       label: t('force_offline_mode'),
       description: t('force_offline_mode_hint'),
       icon: CloudOff,
+      hidden: IS_WEB,
       toggle: {
         checked: forceOffline,
         onCheckedChange: (checked) => {
@@ -136,6 +228,7 @@ export default function MobileShell({
       id: 'covers',
       label: t('ExtractMissingImg'),
       icon: ImageIcon,
+      hidden: !canEdit(null),
       onSelect: onExtractMissingImages,
     },
     {
@@ -152,17 +245,44 @@ export default function MobileShell({
       icon: Info,
       onSelect: onOpenAbout,
     },
+    {
+      id: 'sign-out',
+      label: `${t('server_sign_out')} (${webUser()?.name ?? ''})`,
+      icon: LogOut,
+      hidden: !IS_WEB,
+      onSelect: () => {
+        signOut();
+      },
+    },
   ];
 
   return (
     <div className="min-h-svh">
-      <MobileTopBar title={title} onBack={onBack} />
+      <MobileTopBar
+        title={title}
+        onBack={onBack}
+        actions={
+          last &&
+          canCreate &&
+          section === 'home' &&
+          !onBack && (
+            <button
+              type="button"
+              aria-label={t('nav_create')}
+              onClick={() => setCreateOpen(true)}
+              className="-mr-2 flex size-11 items-center justify-center rounded-full transition-colors active:bg-accent"
+            >
+              <Plus className="size-6" />
+            </button>
+          )
+        }
+      />
       <main className="px-4 pt-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))]">
         {children}
       </main>
       <MobileBottomNav
         section={section}
-        onCreate={() => setCreateOpen(true)}
+        main={main}
         onNavigate={(next) => {
           if (next === 'more') setMoreOpen(true);
           else onNavigate(next);

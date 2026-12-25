@@ -5,6 +5,7 @@ use tauri::{AppHandle, Emitter};
 use tokio::sync::Mutex;
 
 use crate::repositories::surreal_repo::SurrealRepo;
+use cosmic_core::services::moved_folder_service;
 
 pub struct AppConfig {
     pub base_path: String,
@@ -19,10 +20,6 @@ pub struct ApiTokens {
     pub metron_api_key: String,
     pub metron_username: String,
     pub metron_password: String,
-    pub mangadex_client_id: String,
-    pub mangadex_client_secret: String,
-    pub mangadex_username: String,
-    pub mangadex_password: String,
 }
 
 #[derive(Clone)]
@@ -93,6 +90,13 @@ impl AppGlobalVariables {
         tracing::debug!("[get_surreal_db] no cached repo, calling SurrealRepo::open");
         let repo = SurrealRepo::open(base_path).await?;
         tracing::debug!("[get_surreal_db] SurrealRepo::open succeeded, caching");
+        // Before anyone reads a path. Without it the library still opens, and
+        // the next start tries again.
+        match moved_folder_service::follow(repo.db(), base_path).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("The app's folder moved: {n} records corrected"),
+            Err(e) => tracing::error!("Could not follow the app's folder: {e:#}"),
+        }
         *guard = Some(repo.clone());
         Ok(repo)
     }
@@ -102,6 +106,7 @@ pub struct AppState {
     pub config: Arc<Mutex<AppConfig>>,
     pub creds: Arc<Mutex<ApiTokens>>,
     pub global_vars: Arc<Mutex<AppGlobalVariables>>,
+    pub duplicates: cosmic_core::services::duplicate_service::DuplicateFinder,
     pub scan_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
@@ -116,10 +121,6 @@ impl AppState {
         let metron_api_key = std::env::var("METRON_API_KEY").unwrap_or_default();
         let metron_username = std::env::var("METRON_USERNAME").unwrap_or_default();
         let metron_password = std::env::var("METRON_PASSWORD").unwrap_or_default();
-        let mangadex_client_id = std::env::var("MANGADEX_CLIENT_ID").unwrap_or_default();
-        let mangadex_client_secret = std::env::var("MANGADEX_CLIENT_SECRET").unwrap_or_default();
-        let mangadex_username = std::env::var("MANGADEX_USERNAME").unwrap_or_default();
-        let mangadex_password = std::env::var("MANGADEX_PASSWORD").unwrap_or_default();
 
         AppState {
             config: Arc::new(Mutex::new(AppConfig { base_path, version })),
@@ -131,12 +132,9 @@ impl AppState {
                 metron_api_key,
                 metron_username,
                 metron_password,
-                mangadex_client_id,
-                mangadex_client_secret,
-                mangadex_username,
-                mangadex_password,
             })),
             global_vars: Arc::new(Mutex::new(AppGlobalVariables::with_app_handle(app_handle))),
+            duplicates: Default::default(),
             scan_locks: Arc::new(Mutex::new(HashMap::new())),
         }
     }

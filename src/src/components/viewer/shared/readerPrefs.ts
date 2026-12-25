@@ -4,11 +4,14 @@ import { looksMobile } from '@/hooks/use-platform.ts';
 export type ReadingMode = 'ltr' | 'rtl' | 'vertical';
 export type FitMode = 'screen' | 'width' | 'height';
 export type PageTransition = 'slide' | 'fade' | 'none';
+export type PageQuality = 'auto' | 'original' | 'light';
 export type Backdrop = 'black' | 'dark' | 'white';
 
 export interface ReaderPrefs {
   readingMode: ReadingMode;
   fit: FitMode;
+  /** Panel by panel instead of page by page. */
+  guided: boolean;
   spread: boolean;
   coverAlone: boolean;
   transition: PageTransition;
@@ -20,18 +23,25 @@ export interface ReaderPrefs {
   grayscale: boolean;
   invert: boolean;
   cropBorders: boolean;
+  /** From 0 to 100, like the two after it. */
+  sharpen: number;
+  denoise: number;
+  moire: number;
   keepAwake: boolean;
   haptics: boolean;
   pageNumber: boolean;
   autoTurn: number;
+  /** Size of the pages asked from a server. */
+  pageQuality: PageQuality;
 }
 
-export const SERIES_KEYS = ['readingMode', 'fit', 'spread'] as const;
+export const SERIES_KEYS = ['readingMode', 'fit', 'spread', 'guided'] as const;
 type SeriesKey = (typeof SERIES_KEYS)[number];
 
 export const DEFAULT_PREFS: ReaderPrefs = {
   readingMode: 'ltr',
   fit: 'screen',
+  guided: false,
   spread: false,
   coverAlone: true,
   transition: 'slide',
@@ -43,10 +53,14 @@ export const DEFAULT_PREFS: ReaderPrefs = {
   grayscale: false,
   invert: false,
   cropBorders: false,
+  sharpen: 0,
+  denoise: 0,
+  moire: 0,
   keepAwake: looksMobile,
   haptics: true,
   pageNumber: true,
   autoTurn: 0,
+  pageQuality: looksMobile ? 'auto' : 'original',
 };
 
 const GLOBAL_KEY = 'reader.prefs.v1';
@@ -67,6 +81,21 @@ function write(key: string, value: object) {
   } catch {
     /* storage unavailable: prefs just won't persist */
   }
+}
+
+const LIGHT_WIDTH = 800;
+
+/** Width to ask a server for, or `null` for its original pages. */
+export function pageWidth(): number | null {
+  const { pageQuality } = {
+    ...DEFAULT_PREFS,
+    ...read<ReaderPrefs>(GLOBAL_KEY),
+  };
+  if (pageQuality === 'original') return null;
+  if (pageQuality === 'light') return LIGHT_WIDTH;
+  // Sharp in both orientations.
+  const side = Math.max(window.screen.width, window.screen.height);
+  return Math.ceil(side * Math.min(window.devicePixelRatio || 1, 2));
 }
 
 export function loadSeriesMemory(

@@ -1,4 +1,4 @@
-import type { DisplayBook } from '@/interfaces/IDisplayBook.ts';
+import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum, tryToParse } from '@/utils/utils.ts';
 import { getProvider } from '@/API/providers';
 import { Check, X, BookOpen, HelpCircle } from 'lucide-react';
@@ -18,6 +18,9 @@ import { DetailsCard } from './contentviewer/DetailsCard.tsx';
 import { VolumesSection } from './contentviewer/VolumesSection.tsx';
 import { TabsSection } from './contentviewer/TabsSection.tsx';
 import { ReadingProgressCard } from './contentviewer/ReadingProgressCard.tsx';
+import RelatedSeries from './RelatedSeries.tsx';
+import TrackingCard from './TrackingCard.tsx';
+import ReviewCard from '../review/ReviewCard.tsx';
 import { useMobileLayout } from '@/hooks/use-mobile-layout.ts';
 
 function ContentViewer(props: ContentViewerProps) {
@@ -65,12 +68,14 @@ function ContentViewer(props: ContentViewerProps) {
   }
 
   const externalUrl = cv.getExternalUrl();
+  const [, read, total] = cv.readStatSeries.match(/(\d+)\D+(\d+)/) ?? [];
   const extra = TheBook.extra as Record<string, any> | undefined;
   const hasCharacters = cv.getCharactersCount() > 0 || cv.characters.length > 0;
   const hasStaff = cv.getCreatorsCount() > 0 || cv.staff.length > 0;
   const hasRelations = cv.relations.length > 0;
   const hasVolumes = type === 'series' && cv.openExplorer.explorer.length > 0;
   const hasTabContent = hasCharacters || hasStaff || hasRelations;
+  const hasDescription = cv.isValid(TheBook.description);
 
   return (
     <>
@@ -137,11 +142,20 @@ function ContentViewer(props: ContentViewerProps) {
           onDelete={onDelete ? cv.handleDelete : undefined}
           onBack={onBack}
           statusBadge={statusBadge}
+          progress={
+            type === 'series' && Number(total) > 0
+              ? {
+                  read: Number(read),
+                  total: Number(total),
+                  label: cv.readStatSeries,
+                }
+              : undefined
+          }
         />
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            {cv.isValid(TheBook.description) && (
+          <div className="lg:col-span-2 space-y-6 empty:hidden">
+            {hasDescription && (
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
@@ -238,7 +252,9 @@ function ContentViewer(props: ContentViewerProps) {
               )}
           </div>
 
-          <div className="space-y-6">
+          <div
+            className={'space-y-6' + (hasDescription ? '' : ' lg:col-span-3')}
+          >
             <DetailsCard
               TheBook={TheBook}
               type={type}
@@ -250,16 +266,20 @@ function ContentViewer(props: ContentViewerProps) {
           </div>
         </div>
 
-        <ReadingProgressCard
-          type={type}
-          book={type === 'volume' ? (TheBook as DisplayBook) : undefined}
-          readStatSeries={cv.readStatSeries}
-          getReadingProgress={cv.getReadingProgress}
-        />
+        {/* The hero of a computer already shows how much of a series is read. */}
+        {(type === 'volume' || mobile) && (
+          <ReadingProgressCard
+            type={type}
+            book={type === 'volume' ? (TheBook as DisplayBook) : undefined}
+            readStatSeries={cv.readStatSeries}
+            getReadingProgress={cv.getReadingProgress}
+          />
+        )}
 
         {hasVolumes && (
           <VolumesSection
             openExplorer={cv.openExplorer}
+            series={TheBook as DisplaySeries}
             type={type}
             provider={cv.provider}
             showPlaceholders={cv.showPlaceholders}
@@ -286,6 +306,30 @@ function ContentViewer(props: ContentViewerProps) {
             onClickHandleOpenMoreInfo={onClickHandleOpenMoreInfo}
           />
         )}
+
+        {type === 'series' && props.onOpenSeries && (
+          <RelatedSeries
+            series={TheBook as DisplaySeries}
+            onOpen={props.onOpenSeries}
+            onChanged={() => props.onRefresh?.()}
+          />
+        )}
+
+        <div
+          className={
+            'grid grid-cols-1 gap-6 items-start' +
+            (type === 'series' ? ' lg:grid-cols-2' : '')
+          }
+        >
+          <ReviewCard
+            item={TheBook}
+            rating={cv.rating}
+            onRated={cv.setRating}
+          />
+          {type === 'series' && (
+            <TrackingCard series={TheBook as DisplaySeries} />
+          )}
+        </div>
 
         <div className="text-center pb-4">
           <p className="text-xs text-muted-foreground">

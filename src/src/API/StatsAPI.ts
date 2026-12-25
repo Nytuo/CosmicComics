@@ -1,4 +1,5 @@
-import { invoke } from '@tauri-apps/api/core';
+import { isIncognito } from '@/lib/incognito';
+import { invoke } from '@/lib/backend';
 
 export interface Bucket {
   key: string;
@@ -72,7 +73,36 @@ export interface StatsOverview {
   warnings: string[];
 }
 
-export type StatsSource = 'all' | 'local' | 'jellyfin';
+export interface YearInComics {
+  year: number;
+  /** Years with something read, the last one first. */
+  years: number[];
+  secs: number;
+  pages: number;
+  finished: number;
+  new_series: number;
+  active_days: number;
+  longest_streak: number;
+  months: number[];
+  weekdays: number[];
+  hours: number[];
+  busiest_day: { date: string; secs: number } | null;
+  longest_session_secs: number;
+  top_series: TimeBucket[];
+  genres: Bucket[];
+  creators: Bucket[];
+  first_finished: { title: string; date: string } | null;
+  last_finished: { title: string; date: string } | null;
+  loved: string[];
+}
+
+export const getYear = (year: number): Promise<YearInComics> =>
+  invoke('stats_get_year', {
+    year,
+    offsetMinutes: -new Date().getTimezoneOffset(),
+  });
+
+export type StatsSource = 'all' | 'local' | 'jellyfin' | 'cosmic';
 
 export const getOverview = (
   source: StatsSource,
@@ -168,7 +198,7 @@ export class ReadingSessionTracker {
   }
 
   private flush() {
-    if (!this.dirty) return;
+    if (!this.dirty || isIncognito()) return;
     if (this.activeSecs < MIN_SECS_TO_KEEP && this.visited.size < 2) return;
     this.dirty = false;
     invoke('stats_record_session', {

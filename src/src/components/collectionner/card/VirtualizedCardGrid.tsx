@@ -1,7 +1,13 @@
 import * as React from 'react';
 import { useWindowVirtualizer } from '@tanstack/react-virtual';
 import CardWrapper from './CardWrapper.tsx';
-import { GRID_CARD_CLASS } from './Card.tsx';
+import {
+  GRID_CARD_CLASS,
+  GRID_SLOT_CLASS,
+  PICKED_CARD_CLASS,
+} from './Card.tsx';
+import SelectableCard from '../bulk/SelectableCard.tsx';
+import type { Selection } from '../bulk/selection.ts';
 import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 
 type BookOrSeries = DisplayBook | DisplaySeries;
@@ -26,6 +32,8 @@ interface VirtualizedCardGridProps {
   ) => void;
   renderItem?: (item: BookOrSeries) => React.ReactNode;
   rowEstimate?: number;
+  /** While items are being picked, a click picks instead of opening. */
+  selection?: Selection | null;
 }
 
 const COMPACT_GAP = 14;
@@ -39,6 +47,7 @@ function VirtualizedCardGrid({
   handleOpenDetails,
   renderItem,
   rowEstimate,
+  selection,
 }: VirtualizedCardGridProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const [columns, setColumns] = React.useState(1);
@@ -112,22 +121,32 @@ function VirtualizedCardGrid({
               }),
             }}
           >
-            {rowItems.map((item, i) =>
-              renderItem ? (
-                <React.Fragment key={startIndex + i}>
-                  {renderItem(item)}
-                </React.Fragment>
+            {rowItems.map((item, i) => {
+              const card = renderItem ? (
+                renderItem(item)
               ) : (
                 <CardWrapper
-                  key={startIndex + i}
                   provider={item.provider_id}
                   handleOpenDetails={handleOpenDetails}
                   book={item}
                   type="book"
-                  className={GRID_CARD_CLASS}
+                  className={selection ? PICKED_CARD_CLASS : GRID_CARD_CLASS}
                 />
-              )
-            )}
+              );
+              return selection ? (
+                <SelectableCard
+                  key={startIndex + i}
+                  item={item}
+                  among={items}
+                  selection={selection}
+                  className={renderItem ? undefined : GRID_SLOT_CLASS}
+                >
+                  {card}
+                </SelectableCard>
+              ) : (
+                <React.Fragment key={startIndex + i}>{card}</React.Fragment>
+              );
+            })}
           </div>
         );
       })}

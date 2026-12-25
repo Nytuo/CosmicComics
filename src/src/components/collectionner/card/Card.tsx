@@ -18,8 +18,11 @@ interface CardProps {
   className?: string;
 }
 
-export const GRID_CARD_CLASS =
-  'm-2 w-[calc(50%-1rem)] sm:w-3xs decoration-none block cursor-pointer bg-card overflow-hidden rounded-md shadow-md';
+/** The place of a card in the grid, and its look. Apart while picking cards. */
+export const GRID_SLOT_CLASS = 'm-2 w-[calc(50%-1rem)] sm:w-3xs';
+export const PICKED_CARD_CLASS =
+  'decoration-none block cursor-pointer bg-card overflow-hidden rounded-md shadow-md';
+export const GRID_CARD_CLASS = `${GRID_SLOT_CLASS} ${PICKED_CARD_CLASS}`;
 
 export const Card: React.FC<CardProps> = ({
   title,

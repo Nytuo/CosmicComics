@@ -4,11 +4,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import CardWrapper from '../../card/CardWrapper.tsx';
 import type { BookOrSeries, OpenExplorerState } from './useContentViewer';
-import type { DisplayBook } from '@/interfaces/IDisplayBook.ts';
+import {
+  formatRanges,
+  missingIssues,
+} from '@/components/collectionner/home/libraryIndex.ts';
+import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum } from '@/utils/utils.ts';
 
 interface VolumesSectionProps {
   openExplorer: OpenExplorerState;
+  series?: DisplaySeries;
   type: 'series' | 'volume';
   provider: number;
   showPlaceholders: boolean;
@@ -23,6 +28,7 @@ interface VolumesSectionProps {
 
 export function VolumesSection({
   openExplorer,
+  series,
   type,
   provider,
   showPlaceholders,
@@ -31,6 +37,9 @@ export function VolumesSection({
   onVolumeDownload,
 }: VolumesSectionProps) {
   const { t } = useTranslation();
+  const missing = series
+    ? missingIssues(openExplorer.explorer as DisplayBook[], series)
+    : [];
 
   return (
     <Card>
@@ -55,6 +64,11 @@ export function VolumesSection({
         </div>
       </CardHeader>
       <CardContent>
+        {missing.length > 0 && (
+          <p className="mb-3 text-sm text-muted-foreground">
+            {t('missing_issues', { issues: formatRanges(missing) })}
+          </p>
+        )}
         <div className="cards-list" id="ContainerExplorer">
           {openExplorer.explorer
             .filter((book) => {

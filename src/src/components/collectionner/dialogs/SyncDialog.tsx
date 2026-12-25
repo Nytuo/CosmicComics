@@ -20,6 +20,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
+import { Label } from '@/components/ui/label.tsx';
+import { Switch } from '@/components/ui/switch.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Checkbox } from '@/components/ui/checkbox.tsx';
 import { Input } from '@/components/ui/input.tsx';
@@ -402,7 +404,6 @@ function PeerRow({
         </form>
       )}
 
-
       {result && (
         <div className="space-y-3 border-t pt-3">
           <div className="grid gap-2 text-sm sm:grid-cols-2">
@@ -448,7 +449,7 @@ function PeerRow({
 
 /**
  * Pairs this device with others on the same network and syncs their library
- * database. The device is visible to the others only while this is open.
+ * database. New devices can be paired only while this is open.
  */
 export default function SyncDialog({
   open,
@@ -466,6 +467,7 @@ export default function SyncDialog({
   const [address, setAddress] = React.useState('');
   const [probing, setProbing] = React.useState(false);
   const [editingName, setEditingName] = React.useState<string | null>(null);
+  const [auto, setAuto] = React.useState(true);
   // The server must stay up while the dialog is open: keep the callbacks out
   // of the effect dependencies so a parent render does not restart it.
   const changedRef = React.useRef(onLibraryChanged);
@@ -494,6 +496,9 @@ export default function SyncDialog({
     SyncAPI.startSync()
       .then((s) => alive && setStatus(s))
       .catch((e) => alive && setError(String(e)));
+    SyncAPI.syncAuto()
+      .then((on) => alive && setAuto(on))
+      .catch(() => {});
     refreshPeers();
     unlisten.push(SyncAPI.onPeersChanged(refreshPeers));
     unlisten.push(SyncAPI.onPinChanged(refreshStatus));
@@ -623,6 +628,24 @@ export default function SyncDialog({
             </p>
           )}
         </section>
+
+        <div className="flex items-center justify-between gap-4 rounded-lg border p-4">
+          <div>
+            <Label htmlFor="sync-auto">{t('sync_auto')}</Label>
+            <p className="text-xs text-muted-foreground">
+              {t('sync_auto_hint')}
+            </p>
+          </div>
+          <Switch
+            id="sync-auto"
+            checked={auto}
+            onCheckedChange={(on) =>
+              SyncAPI.syncAuto(on)
+                .then(setAuto)
+                .catch((e) => ToasterHandler(String(e), 'error'))
+            }
+          />
+        </div>
 
         <section className="space-y-2">
           <div className="flex items-center justify-between">

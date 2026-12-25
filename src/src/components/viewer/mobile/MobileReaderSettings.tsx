@@ -26,6 +26,7 @@ import {
   DEFAULT_PREFS,
   type Backdrop,
   type FitMode,
+  type PageQuality,
   type PageTransition,
   type ReaderPrefs,
   type ReadingMode,
@@ -139,6 +140,11 @@ export default function MobileReaderSettings({
     { value: 'fade', label: t('reader_transition_fade') },
     { value: 'none', label: t('reader_transition_none') },
   ];
+  const qualities: Option<PageQuality>[] = [
+    { value: 'auto', label: t('reader_quality_auto') },
+    { value: 'original', label: t('reader_quality_original') },
+    { value: 'light', label: t('reader_quality_light') },
+  ];
   const backdrops: Option<Backdrop>[] = [
     { value: 'black', label: t('reader_backdrop_black'), swatch: '#000' },
     { value: 'dark', label: t('reader_backdrop_dark'), swatch: '#262626' },
@@ -181,7 +187,16 @@ export default function MobileReaderSettings({
                 onChange={(fit) => update({ fit })}
               />
             )}
-            {!vertical && canSpread && (
+            {!vertical && (
+              <SwitchRow
+                id="reader-guided"
+                label={t('reader_guided')}
+                hint={t('reader_guided_hint')}
+                checked={prefs.guided}
+                onChange={(guided) => update({ guided })}
+              />
+            )}
+            {!vertical && canSpread && !prefs.guided && (
               <>
                 <SwitchRow
                   id="reader-spread"
@@ -239,6 +254,14 @@ export default function MobileReaderSettings({
                 onChange={(autoTurn) => update({ autoTurn })}
               />
             )}
+          </Section>
+
+          <Section title={t('reader_quality')} hint={t('reader_quality_hint')}>
+            <Segmented
+              value={prefs.pageQuality}
+              options={qualities}
+              onChange={(pageQuality) => update({ pageQuality })}
+            />
           </Section>
 
           <Section title={t('reader_filters')}>

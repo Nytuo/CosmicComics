@@ -11,7 +11,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { useTranslation } from 'react-i18next';
-import { PanelRect } from '@/API/TauriAPI';
+import { Panel } from '@/API/TauriAPI';
 
 interface ViewerNavigationControlsProps {
   opacityForNavigation: string;
@@ -19,7 +19,7 @@ interface ViewerNavigationControlsProps {
   currentPage: number;
   totalPages: number;
   smartPanelMode: boolean;
-  panels: PanelRect[];
+  panels: Panel[];
   currentPanelIndex: number;
   onSkipBack: () => void;
   onPrev: () => void;

@@ -1,6 +1,11 @@
 import MovableImage from './MovableImage.tsx';
 import Magnifier from './Magnifier.tsx';
-import { useCroppedSrc } from './shared/useCroppedSrc.ts';
+import StripPage from './shared/StripPage.tsx';
+import {
+  usePageImage,
+  useSettled,
+  type PageEdits,
+} from './shared/usePageImage.ts';
 
 interface ViewerImageDisplayProps {
   VIV_On: boolean;
@@ -17,7 +22,7 @@ interface ViewerImageDisplayProps {
   zoomLevel: number;
   rotation: number;
   preloadedImages: string[];
-  cropBorders?: boolean;
+  edits: PageEdits;
 }
 
 export default function ViewerImageDisplay({
@@ -35,10 +40,11 @@ export default function ViewerImageDisplay({
   zoomLevel,
   rotation,
   preloadedImages,
-  cropBorders = false,
+  edits: wanted,
 }: ViewerImageDisplayProps) {
-  const imageOne = useCroppedSrc(rawImageOne, cropBorders);
-  const imageTwo = useCroppedSrc(rawImageTwo, cropBorders);
+  const edits = useSettled(wanted);
+  const imageOne = usePageImage(rawImageOne, edits);
+  const imageTwo = usePageImage(rawImageTwo, edits);
   const resolvedWidth =
     typeof baseWidth === 'number' ? baseWidth + zoomLevel + 'px' : 'auto';
   const resolvedHeight =
@@ -49,9 +55,10 @@ export default function ViewerImageDisplay({
       <>
         {preloadedImages.map((el: string, i: number) => (
           <div id={'div_imgViewer_' + i} key={i}>
-            <img
+            <StripPage
               id={'imgViewer_' + i}
               src={el}
+              edits={edits}
               alt={`${i + 1}th page`}
               width={
                 typeof baseWidth === 'number'

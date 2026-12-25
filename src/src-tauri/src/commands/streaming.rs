@@ -1,8 +1,8 @@
 //! Opt-in browsing on the existing paired cc-sync server.
-use crate::commands::{state::AppState, sync};
+use crate::commands::sync;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 static OWNED_SYNC: AtomicBool = AtomicBool::new(false);
 
@@ -28,13 +28,12 @@ fn from_sync(status: Option<sync::SyncStatus>) -> StreamingServerStatus {
 
 #[tauri::command]
 pub async fn streaming_server_start(
-    state: State<'_, AppState>,
     app: AppHandle,
     _port: Option<u16>,
     _pin: Option<String>,
 ) -> Result<StreamingServerStatus, String> {
-    if sync::sync_status().await?.is_none() {
-        sync::sync_start(state, app).await?;
+    if !sync::pairing_open().await {
+        sync::sync_start(app).await?;
         OWNED_SYNC.store(true, Ordering::SeqCst);
     }
     sync::set_streaming_enabled(true);

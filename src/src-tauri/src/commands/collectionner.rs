@@ -1,10 +1,9 @@
 // Collectionner-related Tauri commands — now using SurrealDB
 use crate::commands::state::AppState;
 use crate::providers::{ApiCredentials, ProviderKind};
-use crate::services::collectionner_service;
+use crate::services::{collectionner_service, metadata_service};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
 use std::{fs, path::Path};
 use tauri::State;
 use tracing::{error, info};
@@ -43,54 +42,9 @@ pub struct InsertBookPayload {
 #[tauri::command]
 pub async fn fill_blank_images(state: State<'_, AppState>) -> Result<(), String> {
     let repo = get_repo(&state).await?;
-    let covers_dir = repo.covers_dir.clone();
-    let books = repo.get_all_books().await.map_err(|e| format!("{}", e))?;
-
-    for book in &books {
-        let cover = book.cover_url.as_deref().unwrap_or("");
-        if !cover.is_empty() && (cover.starts_with('/') || cover.starts_with("data:")) {
-            continue;
-        }
-        if !cover.is_empty() && (cover.starts_with("http://") || cover.starts_with("https://")) {
-            let id_str = book.id.as_ref().map(|v| v.to_string()).unwrap_or_default();
-            let filename = format!("fill_{}", id_str.replace(':', "_"));
-            match crate::services::archive_service::download_image_to_disk(
-                cover,
-                &covers_dir,
-                &filename,
-            )
-            .await
-            {
-                Ok(path) => {
-                    let mut fields = HashMap::new();
-                    fields.insert("cover_url".into(), Value::String(path));
-                    let _ = repo.update_book_fields(&id_str, fields).await;
-                }
-                Err(e) => {
-                    error!("Failed to download cover for {}: {}", id_str, e);
-                }
-            }
-            continue;
-        }
-        if !book.path.is_empty() && Path::new(&book.path).exists() {
-            let id_str = book.id.as_ref().map(|v| v.to_string()).unwrap_or_default();
-            if let Ok(img_data) =
-                crate::services::archive_service::extract_first_image_from_path(&book.path).await
-            {
-                let filename = format!("fill_{}", id_str.replace(':', "_"));
-                if let Ok(path) = crate::services::archive_service::save_image_bytes_to_disk(
-                    &img_data,
-                    &covers_dir,
-                    &filename,
-                ) {
-                    let mut fields = HashMap::new();
-                    fields.insert("cover_url".into(), Value::String(path));
-                    let _ = repo.update_book_fields(&id_str, fields).await;
-                }
-            }
-        }
-    }
-
+    metadata_service::fill_blank_images(&repo)
+        .await
+        .map_err(|e| format!("{}", e))?;
     info!("Fill blank images completed successfully");
     Ok(())
 }

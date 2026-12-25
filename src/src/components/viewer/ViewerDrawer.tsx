@@ -1,13 +1,13 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
 import { useEffect } from 'react';
-import { convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc, isServerItem } from '@/lib/backend';
 import { listen } from '@tauri-apps/api/event';
 import { Window } from '@tauri-apps/api/window';
 import { getColorSync } from 'colorthief';
 
 import * as TauriAPI from '@/API/TauriAPI';
-import { PanelRect } from '@/API/TauriAPI';
+import type { Panel } from '@/API/TauriAPI';
 import { modifyConfigJson } from '@/utils/Fetchers.ts';
 import Logger from '@/logger.ts';
 import { IUserSettings } from '@/interfaces/IUserSettings.ts';
@@ -18,15 +18,21 @@ import {
 
 import ViewerHeader from './ViewerHeader.tsx';
 import ViewerSidebar from './ViewerSidebar.tsx';
+import PageTextView from './shared/PageTextView.tsx';
 import ViewerNavigationControls from './ViewerNavigationControls.tsx';
 import ViewerLoadingOverlay from './ViewerLoadingOverlay.tsx';
 import ViewerPanelDebugOverlay from './ViewerPanelDebugOverlay.tsx';
+import { editsOf } from './shared/usePageImage.ts';
 import ViewerImageDisplay from './ViewerImageDisplay.tsx';
-import { precacheUpscaledPages, useUpscaledPage } from './hooks/useUpscaledPage.ts';
+import {
+  precacheUpscaledPages,
+  useUpscaledPage,
+} from './hooks/useUpscaledPage.ts';
 import ReaderSettingsDialog from './dialogs/ReaderSettingsDialog.tsx';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts.ts';
 import { useSlideShow } from './hooks/useSlideShow.ts';
 import { useJellyfinProgress } from './hooks/useJellyfinProgress.ts';
+import { readJellyfinSession } from '@/API/JellyfinAPI';
 import { useReadingSession } from './hooks/useReadingSession.ts';
 import { useTouchNavigation } from './hooks/useTouchNavigation.ts';
 import { usePlatform } from '@/hooks/use-platform.ts';
@@ -64,7 +70,9 @@ export default function PersistentDrawerLeft() {
   const [currentPage, setCurrentPage] = React.useState<number>(0);
   const [bookLoaded, setBookLoaded] = React.useState(false);
   const CosmicComicsTemp = localStorage.getItem('CosmicComicsTemp') ?? '';
-  const cosmicComicsTempI = React.useRef(localStorage.getItem('CosmicComicsTempI') ?? '');
+  const cosmicComicsTempI = React.useRef(
+    localStorage.getItem('CosmicComicsTempI') ?? ''
+  );
   const [isFullscreen, setIsFullscreen] = React.useState(false);
   const [rotation, setRotation] = React.useState(0);
   const [zoomLevel, setZoomLevel] = React.useState(1);
@@ -83,6 +91,8 @@ export default function PersistentDrawerLeft() {
   const [isWidthMode, setIsWidthMode] = React.useState(false);
   const [smartPanelMode, setSmartPanelModeRaw] = React.useState(false);
   const platform = usePlatform();
+  // The models read page files, which a server's books do not have here.
+  const ai = platform.ai && !isServerItem(localStorage.getItem('currentBook'));
   const context = useBookContext(localStorage.getItem('currentBook'));
   const { prefs: readerPrefs, update: updateReaderPrefs } = useReaderPrefs(
     context.seriesId
@@ -90,13 +100,18 @@ export default function PersistentDrawerLeft() {
   const [endOpen, setEndOpen] = React.useState(false);
   const [helpOpen, setHelpOpen] = React.useState(false);
   const [libraryBookId, setLibraryBookId] = React.useState<string | null>(null);
+  const [textOpen, setTextOpen] = React.useState(false);
+  const resumePanel = React.useRef<{ page: number; panel: number } | null>(
+    null
+  );
   const setSmartPanelMode = React.useCallback(
-    (value: boolean) => setSmartPanelModeRaw(platform.ai && value),
-    [platform.ai]
+    // A book left on a panel, here or on another device, goes on from it.
+    (value: boolean) => setSmartPanelModeRaw(value || !!resumePanel.current),
+    []
   );
   const [showPanelDebugOverlay, setShowPanelDebugOverlay] =
     React.useState(false);
-  const [panels, setPanels] = React.useState<PanelRect[]>([]);
+  const [panels, setPanels] = React.useState<Panel[]>([]);
   const [currentPanelIndex, setCurrentPanelIndex] = React.useState(-1);
   const [panelTransform, setPanelTransform] = React.useState<string>('');
   const [isPanelZoomed, setIsPanelZoomed] = React.useState(false);
@@ -119,14 +134,15 @@ export default function PersistentDrawerLeft() {
   const imageOneIndex = imageOne ? preloadedImages.indexOf(imageOne) : -1;
   const imageTwoIndex = imageTwo ? preloadedImages.indexOf(imageTwo) : -1;
 
-  const {
-    src: upscaledImageOne,
-    isUpscaling: isUpscalingOne,
-  } = useUpscaledPage(imageOne, bookPath, imageOneIndex >= 0 ? imageOneIndex : currentZeroBasedPage, upscaleActive && platform.ai);
-  const {
-    src: upscaledImageTwo,
-    isUpscaling: isUpscalingTwo,
-  } = useUpscaledPage(imageTwo, bookPath, imageTwoIndex, upscaleActive && platform.ai);
+  const { src: upscaledImageOne, isUpscaling: isUpscalingOne } =
+    useUpscaledPage(
+      imageOne,
+      bookPath,
+      imageOneIndex >= 0 ? imageOneIndex : currentZeroBasedPage,
+      upscaleActive && ai
+    );
+  const { src: upscaledImageTwo, isUpscaling: isUpscalingTwo } =
+    useUpscaledPage(imageTwo, bookPath, imageTwoIndex, upscaleActive && ai);
 
   const displayedImageOne =
     upscaleActive && upscaledImageOne ? upscaledImageOne : imageOne;
@@ -135,10 +151,10 @@ export default function PersistentDrawerLeft() {
   const isUpscaling = upscaleActive && (isUpscalingOne || isUpscalingTwo);
 
   React.useEffect(() => {
-    if (bookLoaded && upscaleActive && platform.ai) {
+    if (bookLoaded && upscaleActive && ai) {
       void precacheUpscaledPages(bookPath, totalPages, true);
     }
-  }, [bookLoaded, bookPath, totalPages, upscaleActive, platform.ai]);
+  }, [bookLoaded, bookPath, totalPages, upscaleActive, ai]);
 
   React.useLayoutEffect(() => {
     window.addEventListener('resize', () => {
@@ -349,7 +365,6 @@ export default function PersistentDrawerLeft() {
     setImageOne(null);
     setImageTwo(null);
 
-    TauriAPI.clearPanelCache().catch(() => {});
     const promise = new Promise((resolve, reject) => {
       Logger.info('Preparing Reader');
       if (listofImg.length === 0) {
@@ -696,7 +711,7 @@ export default function PersistentDrawerLeft() {
       if (currentPage < totalPages) {
         setCurrentPage(currentPage + 1);
         if (currentPage === totalPages - 1) {
-          TauriAPI.updateBookStatusOne('read', bookID);
+          TauriAPI.markWhileReading('read', bookID);
         }
         TauriAPI.updateReadingProgress(bookID, currentPage).then(() => {
           Reader(listofImgState, currentPage + 1);
@@ -841,8 +856,22 @@ export default function PersistentDrawerLeft() {
   useProgressSaver(
     imageOne !== null || VIV_On ? libraryBookId : null,
     Math.max(0, Math.min(currentPage, totalPages)),
-    totalPages
+    totalPages,
+    (imageOne !== null || VIV_On) &&
+      context.loaded &&
+      !context.book &&
+      !readJellyfinSession()
+      ? localStorage.getItem('currentBook')
+      : null,
+    smartPanelMode && currentPanelIndex >= 0 ? currentPanelIndex : null
   );
+
+  React.useEffect(() => {
+    const place = context.book?.reading_progress;
+    if (typeof place?.last_panel !== 'number') return;
+    resumePanel.current = { page: place.last_page, panel: place.last_panel };
+    setSmartPanelModeRaw(true);
+  }, [context.book]);
 
   useTouchNavigation({
     enabled: platform.mobile,
@@ -947,7 +976,11 @@ export default function PersistentDrawerLeft() {
         }
       }
     };
-    if (!bookLoaded && CosmicComicsTemp !== '' && cosmicComicsTempI.current !== '') {
+    if (
+      !bookLoaded &&
+      CosmicComicsTemp !== '' &&
+      cosmicComicsTempI.current !== ''
+    ) {
       LaunchViewer();
     }
   });
@@ -1050,102 +1083,59 @@ export default function PersistentDrawerLeft() {
     setPanelTransform('');
     setPanels([]);
 
-    const detectCurrentPagePanels = async () => {
-      try {
-        if (listofImgState.length === 0 || currentPage < 0) return;
-        const pagePath = listofImgState[currentPage];
-        if (!pagePath) return;
-        const isDir =
-          localStorage.getItem('currentBook') &&
-          ((await TauriAPI.isDirectory(
-            localStorage.getItem('currentBook') || ''
-          )) as boolean);
-        const method = isDir ? 'DL' : 'CLASSIC';
-        const bookPath = isDir
-          ? localStorage.getItem('currentBook') || undefined
-          : undefined;
-
-        const detected = await TauriAPI.detectPanels(
-          pagePath,
-          method,
-          mangaMode,
-          bookPath
-        );
-        setPanels(detected);
-
-        setTimeout(() => setIsTransitioning(false), 50);
-
-        const preloadPages: string[] = [];
-        for (let i = 1; i <= 3; i++) {
-          if (currentPage + i < listofImgState.length) {
-            preloadPages.push(listofImgState[currentPage + i]);
+    let alive = true;
+    const path = localStorage.getItem('currentBook') ?? '';
+    TauriAPI.getPanels(path, currentPage, mangaMode)
+      .then((found) => {
+        if (!alive) return;
+        setPanels(found);
+        const left = resumePanel.current;
+        resumePanel.current = null;
+        window.setTimeout(() => {
+          if (!alive) return;
+          setIsTransitioning(false);
+          if (left?.page === currentPage && found[left.panel]) {
+            setCurrentPanelIndex(left.panel);
+            zoomToPanel(found[left.panel]);
           }
-          if (currentPage - i >= 0) {
-            preloadPages.push(listofImgState[currentPage - i]);
+        }, 50);
+        // Ready before they are needed.
+        for (const next of [currentPage + 1, currentPage + 2]) {
+          if (next < listofImgState.length) {
+            TauriAPI.getPanels(path, next, mangaMode).catch(() => {});
           }
         }
-        if (preloadPages.length > 0) {
-          TauriAPI.detectPanelsBatch(
-            preloadPages,
-            method,
-            mangaMode,
-            bookPath
-          ).catch(() => {});
-        }
-      } catch (error) {
+      })
+      .catch((error) => {
         console.error('Panel detection failed:', error);
-        setPanels([]);
-      }
+        if (alive) setIsTransitioning(false);
+      });
+    return () => {
+      alive = false;
     };
-    detectCurrentPagePanels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [smartPanelMode, imageOne, currentPage, mangaMode, listofImgState]);
 
-  function zoomToPanel(panel: PanelRect) {
-    console.log('Zooming to panel:', panel);
+  function zoomToPanel(panel: Panel) {
     const imgEl = document.getElementById('imgViewer_0') as HTMLImageElement;
     if (!imgEl) {
-      console.error('Image element not found');
-      return;
-    }
-
-    const naturalW = imgEl.naturalWidth;
-    const naturalH = imgEl.naturalHeight;
-    if (naturalW === 0 || naturalH === 0) {
-      console.error('Image not loaded yet');
       return;
     }
 
     const displayW = imgEl.offsetWidth;
     const displayH = imgEl.offsetHeight;
+    if (displayW === 0 || displayH === 0) return;
 
-    console.log('Natural size:', naturalW, naturalH);
-    console.log('Display size:', displayW, displayH);
-
-    const scaleX = displayW / naturalW;
-    const scaleY = displayH / naturalH;
-
-    const panelDisplayX = panel.x * scaleX;
-    const panelDisplayY = panel.y * scaleY;
-    const panelDisplayW = panel.w * scaleX;
-    const panelDisplayH = panel.h * scaleY;
-
-    console.log('Panel in display coords:', {
-      x: panelDisplayX,
-      y: panelDisplayY,
-      w: panelDisplayW,
-      h: panelDisplayH,
-    });
+    const panelDisplayX = panel.x * displayW;
+    const panelDisplayY = panel.y * displayH;
+    const panelDisplayW = panel.w * displayW;
+    const panelDisplayH = panel.h * displayH;
 
     const imgOriginX = typeof origins[0]?.[0] === 'number' ? origins[0][0] : 0;
     const imgOriginY = typeof origins[0]?.[1] === 'number' ? origins[0][1] : 0;
-    console.log('Image origin:', { x: imgOriginX, y: imgOriginY });
 
     const panelCenterAbsX = imgOriginX + panelDisplayX + panelDisplayW / 2;
     const panelCenterAbsY = imgOriginY + panelDisplayY + panelDisplayH / 2;
-    console.log('Panel center (absolute):', {
-      x: panelCenterAbsX,
-      y: panelCenterAbsY,
-    });
 
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
@@ -1158,19 +1148,13 @@ export default function PersistentDrawerLeft() {
     const zoomY = (availableHeight - padding * 2) / panelDisplayH;
     const zoom = Math.min(zoomX, zoomY, 3.5);
 
-    console.log('Calculated zoom:', zoom);
-
     const targetX = viewportW / 2;
     const targetY = headerHeight + availableHeight / 2;
-    console.log('Target position:', { x: targetX, y: targetY });
 
     const tx = targetX - panelCenterAbsX * zoom;
     const ty = targetY - panelCenterAbsY * zoom;
 
-    console.log('Translation:', { tx, ty });
-
     const transform = `translate(${tx}px, ${ty}px) scale(${zoom})`;
-    console.log('Final transform:', transform);
     setPanelTransform(transform);
     setIsPanelZoomed(true);
   }
@@ -1250,6 +1234,13 @@ export default function PersistentDrawerLeft() {
   return (
     <>
       <ReaderFilterOverlay prefs={readerPrefs} />
+      <PageTextView
+        open={textOpen}
+        onOpenChange={setTextOpen}
+        src={preloadedImages[currentPage]}
+        page={currentPage}
+        bookId={context.book?.id ?? null}
+      />
       <div className="flex">
         <ViewerHeader
           open={open}
@@ -1270,6 +1261,7 @@ export default function PersistentDrawerLeft() {
               setIsFullscreen(true);
             }
           }}
+          onOpenText={() => setTextOpen(true)}
           onOpenBookSettings={handleOpenBookSettings}
           TBM={TBM}
           bookmarked={bookmarked}
@@ -1318,7 +1310,7 @@ export default function PersistentDrawerLeft() {
             zoomLevel={zoomLevel}
             rotation={rotation}
             preloadedImages={preloadedImages}
-            cropBorders={readerPrefs.cropBorders && !smartPanelMode}
+            edits={editsOf(readerPrefs, !smartPanelMode)}
           />
           <ViewerPanelDebugOverlay
             smartPanelMode={smartPanelMode}
@@ -1352,7 +1344,7 @@ export default function PersistentDrawerLeft() {
             onSkipEnd={() => {
               const max = DoublePageMode ? totalPages - 1 : totalPages;
               setCurrentPage(totalPages);
-              TauriAPI.updateBookStatusOne('read', bookID).then(() => {
+              TauriAPI.markWhileReading('read', bookID).then(() => {
                 if (VIV_On || webToonMode)
                   window.scrollTo(0, document.body.scrollHeight);
                 else Reader(listofImgState, max);
@@ -1372,6 +1364,7 @@ export default function PersistentDrawerLeft() {
         open={endOpen}
         onOpenChange={setEndOpen}
         title={context.book?.title ?? ''}
+        book={context.book}
         next={context.next}
         onReadAgain={() => goToPage(0)}
       />

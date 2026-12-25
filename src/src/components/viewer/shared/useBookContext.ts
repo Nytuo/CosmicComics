@@ -72,7 +72,7 @@ export function useBookContext(bookPath: string | null): BookContext {
 }
 
 export async function openBookInReader(book: DisplayBook) {
-  await TauriAPI.updateBookStatusOne('reading', book.id).catch(() => {});
+  await TauriAPI.markWhileReading('reading', book.id).catch(() => {});
   localStorage.setItem('currentBook', book.path);
   localStorage.removeItem('currentPage');
   window.location.href = '/viewer';

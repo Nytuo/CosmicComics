@@ -1,4 +1,6 @@
 import * as React from 'react';
+import StripPage from '../shared/StripPage.tsx';
+import { useSettled, type PageEdits } from '../shared/usePageImage.ts';
 import { Spinner } from '@/components/ui/spinner.tsx';
 
 const TAP_SLOP = 10;
@@ -12,6 +14,7 @@ export interface VerticalStageHandle {
 
 interface VerticalStageProps {
   pages: string[];
+  edits: PageEdits;
   initialIndex: number;
   onIndexChange: (index: number) => void;
   jump: { index: number; nonce: number } | null;
@@ -25,6 +28,7 @@ interface VerticalStageProps {
 /** Continuous top-to-bottom reading (webtoons, long-strip manhwa). */
 export default function VerticalStage({
   pages,
+  edits: wanted,
   initialIndex,
   onIndexChange,
   jump,
@@ -34,6 +38,7 @@ export default function VerticalStage({
   onToggleChrome,
   handleRef,
 }: VerticalStageProps) {
+  const edits = useSettled(wanted);
   const scroller = React.useRef<HTMLDivElement>(null);
   const [loaded, setLoaded] = React.useState<ReadonlySet<number>>(new Set());
   const pointer = React.useRef<{ x: number; y: number; at: number } | null>(
@@ -163,8 +168,9 @@ export default function VerticalStage({
               <Spinner className="size-6 text-white/50" />
             </div>
           )}
-          <img
+          <StripPage
             src={src}
+            edits={edits}
             alt=""
             loading={i <= initialIndex + 2 ? 'eager' : 'lazy'}
             decoding="async"

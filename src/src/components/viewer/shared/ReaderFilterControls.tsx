@@ -11,6 +11,7 @@ function SliderRow({
   value,
   min,
   max,
+  step = 1,
   suffix = '%',
   onChange,
 }: {
@@ -18,6 +19,7 @@ function SliderRow({
   value: number;
   min: number;
   max: number;
+  step?: number;
   suffix?: string;
   onChange: (value: number) => void;
 }) {
@@ -34,7 +36,7 @@ function SliderRow({
         value={[value]}
         min={min}
         max={max}
-        step={1}
+        step={step}
         onValueChange={([next]) => onChange(next)}
       />
     </div>
@@ -107,6 +109,17 @@ export default function ReaderFilterControls({
         max={100}
         onChange={(warmth) => update({ warmth })}
       />
+      {(['sharpen', 'denoise', 'moire'] as const).map((filter) => (
+        <SliderRow
+          key={filter}
+          label={t(`reader_${filter}`)}
+          value={prefs[filter]}
+          min={0}
+          max={100}
+          step={10}
+          onChange={(value) => update({ [filter]: value })}
+        />
+      ))}
       <SwitchRow
         id="reader-grayscale"
         label={t('reader_grayscale')}

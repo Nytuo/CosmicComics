@@ -1,11 +1,12 @@
 mod commands;
 #[cfg(desktop)]
 mod downloaders;
-pub mod models;
-pub mod providers;
-pub mod repositories;
+#[cfg(desktop)]
+mod plugins;
 pub mod services;
-pub mod utils;
+
+// The library engine is shared with the server (crates/cosmic-core).
+pub use cosmic_core::{models, providers, repositories, utils};
 
 use commands::state::AppState;
 #[cfg(all(feature = "ai", desktop))]
@@ -63,6 +64,20 @@ pub fn run() {
             let uri = request.uri().clone();
             tauri::async_runtime::spawn(async move {
                 responder.respond(commands::jellyfin::serve_cover(&app, &uri).await);
+            });
+        })
+        .register_asynchronous_uri_scheme_protocol(commands::opds::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(commands::opds::serve_image(&app, &uri).await);
+            });
+        })
+        .register_asynchronous_uri_scheme_protocol(commands::cosmic::SCHEME, |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let uri = request.uri().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(commands::cosmic::serve_media(&app, &uri).await);
             });
         })
         .setup(move |app| {
@@ -166,6 +181,8 @@ pub fn run() {
                 }
             }
 
+            tauri::async_runtime::spawn(commands::sync::keep_in_step(app.handle().clone()));
+
             #[cfg(not(all(feature = "ai", desktop)))]
             {
                 let model_path = PathBuf::from(&base_path).join("model.onnx");
@@ -206,9 +223,68 @@ pub fn run() {
             commands::analytics::set_analytics_consent,
             commands::stats::stats_record_session,
             commands::stats::stats_get_overview,
+            commands::stats::stats_get_year,
             commands::stats::stats_clear_history,
             commands::platform::get_platform_capabilities,
             commands::platform::import_local_files,
+            commands::cosmic::cosmic_find_server,
+            commands::cosmic::cosmic_login,
+            commands::cosmic::cosmic_oidc_begin,
+            commands::cosmic::cosmic_oidc_poll,
+            commands::cosmic::cosmic_list_servers,
+            commands::cosmic::cosmic_refresh_server,
+            commands::cosmic::cosmic_remove_server,
+            commands::cosmic::cosmic_call,
+            commands::cosmic::cosmic_offline_list,
+            commands::cosmic::cosmic_offline_download,
+            commands::cosmic::cosmic_offline_remove,
+            commands::widget::set_widget,
+            commands::opds::opds_list,
+            commands::opds::opds_add,
+            commands::opds::remote_add,
+            commands::opds::remote_begin,
+            commands::opds::remote_connect,
+            commands::opds::remote_icloud,
+            commands::opds::opds_remove,
+            commands::opds::opds_browse,
+            commands::opds::opds_download,
+            commands::opds::opds_forget,
+            commands::reviews::get_reviews,
+            commands::care::list_backups,
+            commands::care::create_backup,
+            commands::care::restore_backup,
+            commands::care::delete_backup,
+            commands::care::save_backup_as,
+            commands::care::import_backup,
+            commands::care::find_duplicates,
+            commands::care::get_duplicates,
+            commands::care::remove_duplicates,
+            commands::care::remove_repeated_pages,
+            commands::reviews::save_review,
+            commands::annotations::get_annotations,
+            commands::annotations::save_annotation,
+            commands::annotations::delete_annotation,
+            commands::texts::get_page_text,
+            commands::texts::save_page_text,
+            commands::texts::get_text_coverage,
+            commands::texts::search_text,
+            commands::texts::translate_text,
+            commands::texts::count_book_pages,
+            commands::texts::get_book_page,
+            commands::trackers::tracker_status,
+            commands::trackers::tracker_begin,
+            commands::trackers::tracker_links,
+            commands::trackers::tracker_search,
+            commands::trackers::tracker_link,
+            commands::trackers::tracker_connect,
+            commands::trackers::tracker_disconnect,
+            commands::trackers::tracker_send_everything,
+            commands::lists::get_lists,
+            commands::lists::save_list,
+            commands::lists::delete_list,
+            commands::lists::import_cbl,
+            commands::lists::export_cbl,
+            commands::lists::save_cbl_file,
             commands::jellyfin::jellyfin_discover_server,
             commands::jellyfin::jellyfin_login,
             commands::jellyfin::jellyfin_quick_connect_start,
@@ -233,6 +309,8 @@ pub fn run() {
             commands::jellyfin::jellyfin_offline_flush,
             commands::sync::sync_start,
             commands::sync::sync_stop,
+            commands::sync::sync_now,
+            commands::sync::sync_auto,
             commands::sync::sync_status,
             commands::sync::sync_set_device_name,
             commands::sync::sync_peers,
@@ -244,7 +322,7 @@ pub fn run() {
             commands::sync::streaming_remote_books,
             commands::sync::streaming_remote_page,
             commands::sync::streaming_remote_progress,
-            commands::profile::download_database,
+            commands::sync::streaming_remote_panels,
             commands::profile::refresh_metadata_by_provider,
             commands::collectionner::fill_blank_images,
             commands::collectionner::insert_anilist_book,
@@ -272,9 +350,7 @@ pub fn run() {
             commands::viewer::is_directory,
             commands::viewer::path_exists,
             commands::viewer::read_text_file,
-            commands::viewer::detect_panels,
-            commands::viewer::detect_panels_batch,
-            commands::viewer::clear_panel_cache,
+            commands::viewer::get_panels,
             commands::database::get_all_books,
             commands::database::get_book_by_id,
             commands::database::search_books,
@@ -301,7 +377,6 @@ pub fn run() {
             commands::database::create_bookmark,
             commands::database::delete_bookmark,
             commands::database::get_field_schema,
-            commands::database::export_database,
             commands::settings::get_app_version,
             commands::settings::get_base_path,
             commands::settings::get_user_config,
@@ -376,27 +451,29 @@ pub fn run() {
             #[cfg(desktop)]
             downloaders::marvel_unlimited::insert_marvel_unlimited_book_to_db,
             #[cfg(desktop)]
-            downloaders::mangadex::mangadex_authenticate,
+            plugins::plugin_list,
             #[cfg(desktop)]
-            downloaders::mangadex::mangadex_refresh_token,
+            plugins::plugin_inspect,
             #[cfg(desktop)]
-            downloaders::mangadex::load_saved_mangadex_tokens,
+            plugins::plugin_install,
             #[cfg(desktop)]
-            downloaders::mangadex::clear_saved_mangadex_tokens,
+            plugins::plugin_remove,
             #[cfg(desktop)]
-            downloaders::mangadex::has_saved_mangadex_tokens,
+            plugins::plugin_set_enabled,
             #[cfg(desktop)]
-            downloaders::mangadex::search_mangadex_manga,
+            plugins::plugin_save_settings,
             #[cfg(desktop)]
-            downloaders::mangadex::get_mangadex_manga_details,
+            plugins::plugin_catalog,
             #[cfg(desktop)]
-            downloaders::mangadex::get_mangadex_chapters,
+            plugins::plugin_included,
             #[cfg(desktop)]
-            downloaders::mangadex::download_mangadex_chapter,
+            plugins::plugin_set_catalog,
             #[cfg(desktop)]
-            downloaders::mangadex::get_mangadex_recently_updated,
+            plugins::plugin_browse,
             #[cfg(desktop)]
-            downloaders::mangadex::insert_mangadex_book_to_db,
+            plugins::plugin_details,
+            #[cfg(desktop)]
+            plugins::plugin_download,
             #[cfg(desktop)]
             downloaders::getcomics::search_getcomics,
             #[cfg(desktop)]
@@ -504,8 +581,13 @@ pub fn run() {
             if matches!(event, tauri::RunEvent::Exit) {
                 commands::analytics::on_exit(app);
             }
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
             if let tauri::RunEvent::Opened { urls } = event {
+                #[cfg(mobile)]
+                if let Some(link) = urls.iter().find(|url| url.scheme() == "cosmiccomics") {
+                    commands::widget::opened(app, link);
+                    return;
+                }
                 if let Some(path) = urls
                     .iter()
                     .filter_map(|url| url.to_file_path().ok())
@@ -514,7 +596,7 @@ pub fn run() {
                     commands::open_file::open(app, &path);
                 }
             }
-            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
             let _ = event;
         });
 }

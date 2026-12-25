@@ -6,7 +6,12 @@ import { Spinner } from '@/components/ui/spinner';
 import { Progress } from '@/components/ui/progress';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useTranslation } from 'react-i18next';
-import HomeContainer from '@/components/collectionner/home/Home.tsx';
+import HomeContainer, {
+  type HomePreset,
+} from '@/components/collectionner/home/Home.tsx';
+import { useArrangement } from './home/homeLayout.ts';
+import { conditionsOf } from './home/shelves.ts';
+import IncognitoPill from '@/components/common/IncognitoPill.tsx';
 import * as TauriAPI from '@/API/TauriAPI';
 import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import BooksDetails from './details/BooksDetails.tsx';
@@ -18,6 +23,7 @@ import APISelectorDialog from './dialogs/APISelectorDialog.tsx';
 import DownloadersWrapperPage from './downloaders/DownloadersWrapperPage.tsx';
 import AboutDialog from './dialogs/AboutDialog.tsx';
 import SyncDialog from './dialogs/SyncDialog.tsx';
+import * as SyncAPI from '@/API/SyncAPI';
 import BookmarksDialog from './dialogs/BookmarksDialog.tsx';
 import SettingsDialog from './dialogs/SettingsDialog.tsx';
 import StreamingServerDialog from './dialogs/StreamingServerDialog.tsx';
@@ -29,8 +35,16 @@ import MobileShell, {
 import MobileHome from '@/components/mobile/MobileHome.tsx';
 import MobileOffline from '@/components/mobile/MobileOffline.tsx';
 import { useMobileLayout } from '@/hooks/use-mobile-layout.ts';
+import { IS_WEB } from '@/lib/platform';
 import LibrariesPage from './LibrariesPage.tsx';
+import ListsPage from './lists/ListsPage.tsx';
+import TextSearchPage from './text/TextSearchPage.tsx';
 import JellyfinBrowser, { NAV_KEY } from './jellyfin/JellyfinBrowser.tsx';
+import OpdsBrowser, {
+  OPDS_NAV_KEY,
+  savedOpdsNav,
+  type OpdsNav,
+} from './opds/OpdsBrowser.tsx';
 import type { JellyfinNav } from '@/API/jellyfinLibrary.ts';
 
 const StatsPage = React.lazy(() => import('./stats/StatsPage.tsx'));
@@ -72,9 +86,20 @@ export default function MiniDrawer({
       }
     }
   );
+  const [opdsNav, setOpdsNav] = React.useState<OpdsNav | null>(savedOpdsNav);
   const [showStats, setShowStats] = React.useState(false);
   const [showOffline, setShowOffline] = React.useState(false);
+  const [panel, setPanel] = React.useState<'lists' | 'text' | null>(null);
+  const showLists = panel === 'lists';
+  const showText = panel === 'text';
+  const setShowLists = React.useCallback(
+    (on: boolean) => setPanel(on ? 'lists' : null),
+    []
+  );
   const [refreshKey, setRefreshKey] = React.useState(0);
+  const [openedList, setOpenedList] = React.useState('');
+  const [preset, setPreset] = React.useState<HomePreset | null>(null);
+  const { lists } = useArrangement();
   const [openDetails, setOpenDetails] = React.useState<{
     open: boolean;
     book: BookOrSeries;
@@ -124,7 +149,9 @@ export default function MiniDrawer({
   ) => {
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setDownloadersOpen(false);
     setOpenSeries(null);
     setOpenDetails({ open: open, book: book, provider: provider });
@@ -137,7 +164,9 @@ export default function MiniDrawer({
   ) => {
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setDownloadersOpen(false);
     setOpenDetails(null);
     setOpenSeries({
@@ -181,12 +210,30 @@ export default function MiniDrawer({
     setOpenSeries(null);
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setDownloadersOpen(true);
   };
 
   React.useEffect(() => {
     localStorage.removeItem('collectionnerView');
+  }, []);
+
+  // Paired devices tell where reading went on while this one was elsewhere.
+  React.useEffect(() => {
+    if (IS_WEB) return;
+    const changed = SyncAPI.onLibraryChanged(() => setRefreshKey((k) => k + 1));
+    const onShow = () => {
+      if (document.visibilityState === 'visible') {
+        SyncAPI.syncNow().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onShow);
+      changed.then((stop) => stop()).catch(() => {});
+    };
   }, []);
 
   React.useEffect(() => {
@@ -234,16 +281,24 @@ export default function MiniDrawer({
     }
   }, [searchOpen]);
 
-  const sidebarActions = [
-    { label: t('open_file'), icon: FileUp, action: () => handleOpenUpload() },
-  ];
+  const sidebarActions = IS_WEB
+    ? []
+    : [
+        {
+          label: t('open_file'),
+          icon: FileUp,
+          action: () => handleOpenUpload(),
+        },
+      ];
 
   function setOpenHome() {
     setOpenDetails(null);
     setOpenSeries(null);
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setShowOffline(false);
     setDownloadersOpen(false);
     setIsLoading(false);
@@ -255,7 +310,9 @@ export default function MiniDrawer({
     setOpenSeries(null);
     setShowLibraries(true);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setShowOffline(false);
     setDownloadersOpen(false);
     setIsLoading(false);
@@ -266,10 +323,35 @@ export default function MiniDrawer({
     setOpenSeries(null);
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setDownloadersOpen(false);
     setIsLoading(false);
     setShowOffline(false);
+    setShowLists(false);
     setShowStats(true);
+  }
+
+  function setOpenText() {
+    setOpenLists();
+    setPanel('text');
+  }
+  function setOpenLists() {
+    setOpenHome();
+    setShowLists(true);
+  }
+
+  /** A list or a saved filter, from the menu or a shelf. */
+  function openShelf(id: string) {
+    const list = lists.find((l) => l.id === id);
+    if (!list) return;
+    if (list.filter) {
+      setPreset({ filter: conditionsOf(list), nonce: Date.now() });
+      setOpenHome();
+    } else {
+      sessionStorage.setItem('lists.open', id);
+      setOpenLists();
+      setOpenedList(id);
+    }
   }
 
   function setOpenOffline() {
@@ -277,7 +359,9 @@ export default function MiniDrawer({
     setOpenSeries(null);
     setShowLibraries(false);
     setJellyfinNav(null);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setDownloadersOpen(false);
     setIsLoading(false);
     setShowOffline(true);
@@ -288,7 +372,9 @@ export default function MiniDrawer({
     setOpenSeries(null);
     setShowLibraries(false);
     setJellyfinNav(nav);
+    setOpdsNav(null);
     setShowStats(false);
+    setShowLists(false);
     setShowOffline(false);
     setDownloadersOpen(false);
     setIsLoading(false);
@@ -343,15 +429,19 @@ export default function MiniDrawer({
         ? `details:${openDetails.book.id}`
         : showStats
           ? 'stats'
-          : jellyfinNav
-            ? `jellyfin:${jellyfinNav.serverId}:${jellyfinNav.trail[jellyfinNav.trail.length - 1]?.id ?? ''}:${jellyfinNav.bookId ?? ''}`
-            : showLibraries
-              ? 'libraries'
-              : downloadersOpen
-                ? 'downloaders'
-                : mobile && showOffline
-                  ? 'offline'
-                  : 'home';
+          : showLists
+            ? 'lists'
+            : showText
+              ? 'text'
+              : jellyfinNav
+                ? `jellyfin:${jellyfinNav.serverId}:${jellyfinNav.trail[jellyfinNav.trail.length - 1]?.id ?? ''}:${jellyfinNav.bookId ?? ''}`
+                : showLibraries
+                  ? 'libraries'
+                  : downloadersOpen
+                    ? 'downloaders'
+                    : mobile && showOffline
+                      ? 'offline'
+                      : 'home';
 
   React.useEffect(() => {
     window.scrollTo(0, 0);
@@ -384,6 +474,16 @@ export default function MiniDrawer({
       >
         <StatsPage />
       </React.Suspense>
+    ) : showText ? (
+      <TextSearchPage />
+    ) : showLists ? (
+      <ListsPage
+        key={openedList}
+        onOpenBook={(book) => handleOpenDetails(true, book, book.provider_id)}
+        onOpenSeries={(series) =>
+          handleOpenSeries(true, series, series.provider_id)
+        }
+      />
     ) : jellyfinNav ? (
       <JellyfinBrowser
         key={`${jellyfinNav.serverId}:${jellyfinNav.trail[jellyfinNav.trail.length - 1]?.id ?? ''}:${jellyfinNav.bookId ?? ''}`}
@@ -393,8 +493,22 @@ export default function MiniDrawer({
           setOpenHome();
         }}
       />
+    ) : opdsNav ? (
+      <OpdsBrowser
+        key={opdsNav.catalog.id}
+        nav={opdsNav}
+        onExit={() => {
+          sessionStorage.removeItem(OPDS_NAV_KEY);
+          setOpenLibraries();
+        }}
+      />
     ) : showLibraries ? (
-      <LibrariesPage />
+      <LibrariesPage
+        onOpenOpds={(catalog) => {
+          setOpenHome();
+          setOpdsNav({ catalog, steps: [{ link: null }] });
+        }}
+      />
     ) : downloadersOpen ? (
       <DownloadersWrapperPage CosmicComicsTemp={CosmicComicsTemp} />
     ) : mobile && showOffline ? (
@@ -413,6 +527,9 @@ export default function MiniDrawer({
         onImport={handleOpenUpload}
         CosmicComicsTemp={CosmicComicsTemp}
         refreshKey={refreshKey}
+        onOpenShelf={openShelf}
+        onChanged={() => setRefreshKey((k) => k + 1)}
+        preset={preset}
       />
     ) : (
       <HomeContainer
@@ -423,6 +540,9 @@ export default function MiniDrawer({
         refreshKey={refreshKey}
         onOpenJellyfin={setOpenJellyfin}
         onOpenLibraries={() => setOpenLibraries()}
+        onOpenShelf={openShelf}
+        onChanged={() => setRefreshKey((k) => k + 1)}
+        preset={preset}
       />
     );
 
@@ -430,7 +550,7 @@ export default function MiniDrawer({
     ? 'stats'
     : showOffline
       ? 'offline'
-      : showLibraries || downloadersOpen
+      : showLibraries || downloadersOpen || panel
         ? 'more'
         : 'home';
   const detailsOpen = !!(openSeries?.open || openDetails?.open);
@@ -440,15 +560,19 @@ export default function MiniDrawer({
       ? openDetails.book.title
       : showLibraries
         ? t('nav_library')
-        : showStats
-          ? t('stats_title')
-          : showOffline
-            ? t('nav_offline')
-            : downloadersOpen
-              ? t('downloaders')
-              : jellyfinNav
-                ? 'Jellyfin'
-                : t('HOME');
+        : showText
+          ? t('dialogue_search')
+          : showLists
+            ? t('lists')
+            : showStats
+              ? t('stats_title')
+              : showOffline
+                ? t('nav_offline')
+                : downloadersOpen
+                  ? t('downloaders')
+                  : jellyfinNav
+                    ? 'Jellyfin'
+                    : t('HOME');
 
   return (
     <>
@@ -460,6 +584,7 @@ export default function MiniDrawer({
           setRefreshKey((k) => k + 1);
         }}
       />
+      <IncognitoPill />
       <AboutDialog openModal={openAbout} onClose={() => setOpenAbout(false)} />
       <SyncDialog
         open={openSync}
@@ -474,7 +599,7 @@ export default function MiniDrawer({
         openModal={openSettings}
         onClose={() => setOpenSettings(false)}
       />
-      {!mobile && (
+      {!mobile && !IS_WEB && (
         <>
           <StreamingServerDialog
             open={openStreamingServer}
@@ -500,8 +625,10 @@ export default function MiniDrawer({
           title={mobileTitle}
           onBack={detailsOpen ? goBack : undefined}
           onNavigate={(next) => {
-            if (next === 'home') setOpenHome();
-            else if (next === 'offline') setOpenOffline();
+            if (next === 'home') {
+              setPreset(null);
+              setOpenHome();
+            } else if (next === 'offline') setOpenOffline();
             else setOpenStats();
           }}
           onImport={handleOpenUpload}
@@ -512,6 +639,10 @@ export default function MiniDrawer({
           onOpenAbout={() => setOpenAbout(true)}
           onOpenSync={() => setOpenSync(true)}
           onOpenLibraries={() => setOpenLibraries()}
+          onOpenLists={setOpenLists}
+          onOpenShelf={openShelf}
+          onOpenText={setOpenText}
+          onOpenJellyfin={setOpenJellyfin}
           onExtractMissingImages={extractMissingImages}
         >
           {loadingOverlay}
@@ -526,9 +657,15 @@ export default function MiniDrawer({
             onOpenSettings={() => setOpenSettings(true)}
             onOpenDownloaders={() => handleOpenDownloaders()}
             onOpenAbout={() => setOpenAbout(true)}
-            onOpenHome={() => setOpenHome()}
+            onOpenHome={() => {
+              setPreset(null);
+              setOpenHome();
+            }}
             onOpenLibraries={() => setOpenLibraries()}
             onOpenStats={() => setOpenStats()}
+            onOpenLists={setOpenLists}
+            onOpenShelf={openShelf}
+            onOpenText={setOpenText}
             onOpenSync={() => setOpenSync(true)}
             onOpenStreamingServer={() => setOpenStreamingServer(true)}
             onOpenOrganizer={() => setOpenOrganizer(true)}

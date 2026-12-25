@@ -3,9 +3,12 @@ use crate::services::archive_service::unzip_and_process;
 use crate::utils::{
     get_list_of_images, replace_html_address_path, VALID_BOOK_EXTENSION, VALID_IMAGE_EXTENSION,
 };
+use crate::services::panel_detection_service;
+use cosmic_core::services::panel_service::{self, Panel, PanelStore};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use tauri::{Emitter, State};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 
 async fn get_repo(
     state: &State<'_, AppState>,
@@ -34,14 +37,24 @@ pub async fn update_reading_progress(
     state: State<'_, AppState>,
     book_id: String,
     page_number: i64,
+    page_count: Option<i64>,
+    panel: Option<i64>,
 ) -> Result<(), String> {
     let repo = get_repo(&state).await?;
-    repo.update_reading_progress(&book_id, page_number)
+    if let Some(count) = page_count {
+        // Only the progress bars need it: the place read is saved without it.
+        if let Err(e) = repo.set_page_count(&book_id, count).await {
+            error!("Cannot save the number of pages: {}", e);
+        }
+    }
+    repo.update_reading_progress(&book_id, page_number, panel)
         .await
         .map_err(|e| {
             error!("Error updating reading progress: {}", e);
             format!("Error updating reading progress: {}", e)
-        })
+        })?;
+    super::sync::changed();
+    Ok(())
 }
 
 #[tauri::command]
@@ -147,128 +160,69 @@ pub async fn read_text_file(path: String) -> Result<String, String> {
         .map_err(|e| format!("Failed to read file: {}", e))
 }
 
-fn resolve_page_path(
-    page: &str,
-    method: &str,
-    base_path: &str,
-    book_path: Option<&str>,
-) -> Result<PathBuf, String> {
-    match method {
-        "DL" => {
-            let bp = book_path.ok_or("Missing book_path for DL method")?;
-            Ok(PathBuf::from(format!("{}/{}", bp, page)))
-        }
-        _ => Ok(PathBuf::from(format!(
-            "{}/current_book/{}",
-            base_path, page
-        ))),
+/// Page `page` of a book: from the copy opened in the reader when it is that
+/// book's, from its file otherwise.
+pub(crate) async fn page_bytes(base_path: &str, book: &str, page: usize) -> Result<Vec<u8>, String> {
+    let folder = PathBuf::from(book);
+    if folder.is_dir() {
+        let mut images = get_list_of_images(&folder, VALID_IMAGE_EXTENSION);
+        images.sort_by(|a, b| crate::services::comic_archive::natural_cmp(a, b));
+        let image = images.get(page).ok_or("No such page")?;
+        return tokio::fs::read(folder.join(image)).await.map_err(|e| e.to_string());
     }
+    let open = PathBuf::from(base_path).join("current_book");
+    let opened = tokio::fs::read_to_string(open.join("path.txt")).await;
+    if opened.is_ok_and(|path| path.trim_end() == book) {
+        let mut images = get_list_of_images(&open, VALID_IMAGE_EXTENSION);
+        images.sort();
+        if let Some(image) = images.get(page) {
+            return tokio::fs::read(open.join(image)).await.map_err(|e| e.to_string());
+        }
+    }
+    crate::services::archive_service::get_page_from_path(book, page as i64)
+        .await
+        .map_err(|e| e.to_string())
 }
 
-#[tauri::command]
-pub async fn detect_panels(
-    state: State<'_, AppState>,
-    page: String,
-    method: String,
-    book_path: Option<String>,
-    manga_mode: bool,
-) -> Result<Vec<crate::services::panel_detection_service::PanelRect>, String> {
-    use crate::services::panel_detection_service::{self, ReadingDirection};
-
-    let config = state.config.lock().await;
-    let base_path = config.base_path.clone();
-    drop(config);
-
-    let file_path = resolve_page_path(&page, &method, &base_path, book_path.as_deref())?;
-    let cache_key = file_path.to_string_lossy().to_string();
-
-    if let Some(cached) = panel_detection_service::get_cached(&cache_key) {
-        info!("Panel cache hit for page {}", page);
-        return Ok(cached);
+/// Where the panels of a page are. Found once, then kept.
+pub(crate) async fn panels_of(base_path: &str, book: &str, page: usize) -> Result<Vec<Panel>, String> {
+    static STORE: OnceLock<PanelStore> = OnceLock::new();
+    let store = STORE.get_or_init(|| PanelStore::new(PathBuf::from(base_path).join("panels")));
+    let model = panel_detection_service::ready();
+    let mut key = panel_service::version(book.as_ref()).map_err(|e| e.to_string())?;
+    if model {
+        key.push_str("-ai");
     }
-
-    let image_bytes = tokio::fs::read(&file_path).await.map_err(|e| {
-        error!(
-            "Failed to read image for panel detection {}: {}",
-            file_path.display(),
-            e
-        );
-        format!("Failed to read image: {}", e)
-    })?;
-
-    let direction = if manga_mode {
-        ReadingDirection::RTL
-    } else {
-        ReadingDirection::LTR
-    };
-
-    let key = cache_key.clone();
-
-    let panels = tokio::task::spawn_blocking(move || {
-        let result = panel_detection_service::detect_panels(&image_bytes, direction);
-        if let Ok(ref p) = result {
-            panel_detection_service::set_cached(&key, p);
+    if let Some(known) = store.get(&key, page) {
+        return Ok(known);
+    }
+    let bytes = page_bytes(base_path, book, page).await?;
+    let found = tokio::task::spawn_blocking(move || {
+        if model {
+            match panel_detection_service::detect_panels(&bytes) {
+                Ok(found) => return found,
+                Err(e) => warn!("The panel model failed: {e}"),
+            }
         }
-        result
+        // Pages no one can decode are read whole.
+        panel_service::detect(&bytes).unwrap_or_default()
     })
     .await
-    .map_err(|e| format!("Panel detection task failed: {}", e))?
-    .map_err(|e| format!("Panel detection error: {}", e))?;
-
-    info!("Detected {} panels for page {}", panels.len(), page);
-    Ok(panels)
+    .map_err(|e| e.to_string())?;
+    store.put(&key, page, found.clone()).map_err(|e| e.to_string())?;
+    Ok(found)
 }
 
 #[tauri::command]
-pub async fn detect_panels_batch(
+pub async fn get_panels(
     state: State<'_, AppState>,
-    pages: Vec<String>,
-    method: String,
-    book_path: Option<String>,
-    manga_mode: bool,
-) -> Result<(), String> {
-    use crate::services::panel_detection_service::{self, ReadingDirection};
-
-    let config = state.config.lock().await;
-    let base_path = config.base_path.clone();
-    drop(config);
-
-    let direction = if manga_mode {
-        ReadingDirection::RTL
-    } else {
-        ReadingDirection::LTR
-    };
-
-    for page in pages {
-        let file_path = resolve_page_path(&page, &method, &base_path, book_path.as_deref())?;
-        let cache_key = file_path.to_string_lossy().to_string();
-
-        if panel_detection_service::get_cached(&cache_key).is_some() {
-            continue;
-        }
-
-        let image_bytes = match tokio::fs::read(&file_path).await {
-            Ok(bytes) => bytes,
-            Err(_) => continue,
-        };
-
-        let key = cache_key.clone();
-
-        let _ = tokio::task::spawn_blocking(move || {
-            if let Ok(panels) = panel_detection_service::detect_panels(&image_bytes, direction) {
-                panel_detection_service::set_cached(&key, &panels);
-            }
-        })
-        .await;
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-pub async fn clear_panel_cache() -> Result<(), String> {
-    crate::services::panel_detection_service::clear_cache();
-    Ok(())
+    path: String,
+    page: usize,
+    rtl: bool,
+) -> Result<Vec<Panel>, String> {
+    let base_path = state.config.lock().await.base_path.clone();
+    let found = panels_of(&base_path, &replace_html_address_path(&path), page).await?;
+    Ok(panel_service::in_order(&found, rtl))
 }
 
 #[tauri::command]

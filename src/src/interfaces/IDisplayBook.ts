@@ -12,6 +12,7 @@ export interface DisplayCharacter {
 
 export interface ReadingProgress {
   last_page: number;
+  last_panel?: number | null;
   page_count: number;
   percentage: number;
 }

@@ -2,6 +2,8 @@ import React, { Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.tsx';
 import './i18n.ts';
+import { Gate, prepare } from '@/lib/platform';
+import { followMovedFolder } from '@/lib/movedFolder.ts';
 import { SuspensePage } from './pages/SuspensePage.tsx';
 
 const savedTheme = localStorage.getItem('theme') || 'dark';
@@ -21,10 +23,15 @@ async function start() {
     }
   }
 
+  await prepare();
+  await followMovedFolder();
+
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <Suspense fallback={<SuspensePage />}>
-        <App />
+        <Gate>
+          <App />
+        </Gate>
       </Suspense>
     </React.StrictMode>
   );

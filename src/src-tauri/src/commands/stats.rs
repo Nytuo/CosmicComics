@@ -1,13 +1,17 @@
 use crate::commands::state::AppState;
 use crate::models::stats::{ReadingSessionRecord, StatsOverview};
 use crate::repositories::surreal_repo::SurrealRepo;
+use crate::services::cosmic_servers::{CosmicServer, CosmicStore};
 use crate::services::jellyfin_service::{
     JellyfinClient, JellyfinError, JellyfinServer, JellyfinStore,
 };
+use crate::services::jellyfin_stats::stat_book;
 use crate::services::stats_service::{
     compute, parse_time, SourceFilter, StatBook, StatsFilter, StatsInput,
 };
+use cosmic_core::services::year_service::{year_in_comics, YearInComics};
 use chrono::Utc;
+use cosmic_client::ClientError;
 use once_cell::sync::Lazy;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -82,6 +86,34 @@ pub async fn stats_clear_history(state: State<'_, AppState>) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
+#[derive(serde::Deserialize)]
+struct ServerReading {
+    books: Vec<StatBook>,
+    sessions: Vec<ReadingSessionRecord>,
+}
+
+/// The user's books and reading sessions on a server, told apart from local ones.
+async fn server_reading(server: &CosmicServer) -> Result<ServerReading, ClientError> {
+    let answer = server
+        .client()
+        .call("server_stats_data", serde_json::Value::Null)
+        .await?;
+    let mut data: ServerReading = serde_json::from_value(answer)
+        .map_err(|e| ClientError::Incompatible(format!("Unreadable statistics: {e}")))?;
+    for book in &mut data.books {
+        book.source = "cosmic".into();
+        book.server_id = Some(server.id.clone());
+        book.source_label = server.name.clone();
+        book.book_ref = format!("{}@{}", book.book_ref, server.id);
+    }
+    for session in &mut data.sessions {
+        session.source = "cosmic".into();
+        session.server_id = Some(server.id.clone());
+        session.book_ref = format!("{}@{}", session.book_ref, server.id);
+    }
+    Ok(data)
+}
+
 async fn jellyfin_books(
     server: &JellyfinServer,
     device_id: &str,
@@ -99,7 +131,7 @@ async fn jellyfin_books(
     let mut books = Vec::new();
     for library in client.books_by_library(JELLYFIN_BOOK_CAP).await? {
         books.extend(library.items.iter().map(|item| {
-            StatBook::from_jellyfin(&server.id, &server.name, item, Some(&library.library_name))
+            stat_book(&server.id, &server.name, item, Some(&library.library_name))
         }));
     }
     JELLYFIN_CACHE
@@ -121,7 +153,33 @@ pub async fn stats_get_overview(
         source: SourceFilter::parse(&source),
         server_id: server_id.filter(|id| !id.is_empty()),
     };
-    let repo = repo(&state).await?;
+    let input = gather(&state, &filter, offset_minutes, refresh.unwrap_or(false)).await?;
+    Ok(compute(input, &filter))
+}
+
+/// A year of reading, in every library.
+#[tauri::command]
+pub async fn stats_get_year(
+    state: State<'_, AppState>,
+    year: i32,
+    offset_minutes: i32,
+) -> Result<YearInComics, String> {
+    let filter = StatsFilter {
+        source: SourceFilter::All,
+        server_id: None,
+    };
+    let read = gather(&state, &filter, offset_minutes, false).await?;
+    Ok(year_in_comics(&read.books, &read.sessions, year, offset_minutes))
+}
+
+/// The books and the reading sessions of the libraries `filter` lets through.
+async fn gather(
+    state: &State<'_, AppState>,
+    filter: &StatsFilter,
+    offset_minutes: i32,
+    refresh: bool,
+) -> Result<StatsInput, String> {
+    let repo = repo(state).await?;
     let mut books = Vec::new();
     let mut warnings = Vec::new();
     let mut local_series = 0;
@@ -160,7 +218,7 @@ pub async fn stats_get_overview(
         let results = futures::future::join_all(
             servers
                 .iter()
-                .map(|server| jellyfin_books(server, &device_id, refresh.unwrap_or(false))),
+                .map(|server| jellyfin_books(server, &device_id, refresh)),
         )
         .await;
         for (server, result) in servers.iter().zip(results) {
@@ -177,21 +235,43 @@ pub async fn stats_get_overview(
         }
     }
 
-    let sessions = repo
+    let mut sessions = repo
         .get_reading_sessions()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(compute(
-        StatsInput {
-            books,
-            local_series,
-            sessions,
-            now: Utc::now(),
-            offset_minutes,
-            warnings,
-        },
-        &filter,
-    ))
+
+    if filter.source.includes_cosmic() {
+        let base_path = state.config.lock().await.base_path.clone();
+        let servers: Vec<CosmicServer> = CosmicStore::new(&base_path)
+            .servers()
+            .into_iter()
+            .filter(|s| filter.server_id.as_ref().is_none_or(|id| &s.id == id))
+            .collect();
+        let results = futures::future::join_all(servers.iter().map(server_reading)).await;
+        for (server, result) in servers.iter().zip(results) {
+            match result {
+                Ok(data) => {
+                    books.extend(data.books);
+                    sessions.extend(data.sessions);
+                }
+                Err(ClientError::Unauthorized) => {
+                    warnings.push(format!("unauthorized:{}", server.name))
+                }
+                Err(e) => {
+                    warn!("[stats] {}: {}", server.name, e);
+                    warnings.push(format!("error:{}: {}", server.name, e));
+                }
+            }
+        }
+    }
+    Ok(StatsInput {
+        books,
+        local_series,
+        sessions,
+        now: Utc::now(),
+        offset_minutes,
+        warnings,
+    })
 }
 
 #[cfg(test)]

@@ -1,0 +1,17 @@
+[package]
+name = "cosmic-client"
+version = "3.0.0"
+description = "Talks to a Cosmic Comics server, from the app and from the browser"
+authors = ["Nytuo"]
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+cosmic-protocol = { path = "../cosmic-protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+# TLS comes from the crate that links the client: the app picks one per platform
+# and the browser brings its own.
+reqwest = { version = "0.12", default-features = false, features = ["json"] }

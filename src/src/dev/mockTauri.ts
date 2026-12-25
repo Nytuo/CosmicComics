@@ -9,6 +9,31 @@
  */
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 
+const mockPlugin = {
+  id: 'mangadex',
+  name: 'MangaDex',
+  version: '1.0.0',
+  description: 'Manga translated by fans, in many languages.',
+  author: 'Cosmic Comics',
+  homepage: 'https://mangadex.org',
+  hosts: ['api.mangadex.org', '*.mangadex.network'],
+  settings: [
+    { key: 'languages', label: 'Languages', secret: false, default: 'en' },
+  ],
+  url: null,
+  enabled: true,
+  values: { languages: 'en' },
+};
+const annotations: { book_id: string }[] = [];
+
+const opdsCatalog = {
+  id: 'komga',
+  name: 'Komga',
+  url: 'https://komga.example.org/opds/v1.2/catalog',
+  username: 'reader',
+  kind: 'opds',
+};
+
 type Flavor = 'mobile' | 'desktop';
 
 const SERIES = [
@@ -89,13 +114,13 @@ interface MockBook {
   status: 'read' | 'reading' | 'unread';
 }
 
-const seriesRows = SERIES.map((s, i) => ({ ...s, id: `series-${i}` }));
+const seriesRows = SERIES.map((s, i) => ({ ...s, id: `series:${i}` }));
 const books: MockBook[] = seriesRows.flatMap((s) =>
   Array.from({ length: s.volumes }, (_, v) => {
     const status =
       v < s.read ? 'read' : v === s.read && s.read > 0 ? 'reading' : 'unread';
     return {
-      id: `${s.id}-vol-${v + 1}`,
+      id: `book:${s.id.replace(':', '-')}-vol-${v + 1}`,
       series_id: s.id,
       path: `/mock/library/${s.title}/Vol ${v + 1}`,
       title: `${s.title} #${v + 1}`,
@@ -167,7 +192,7 @@ const toSeries = (s: (typeof seriesRows)[number]) => ({
   book_count: s.volumes,
   read_count: s.read,
   read_progress_text: `${s.read}/${s.volumes}`,
-  extra: {},
+  extra: { links: changes[s.id]?.['extra.links'] ?? [] },
 });
 
 const stats = () => ({
@@ -236,6 +261,49 @@ const stats = () => ({
   warnings: [],
 });
 
+const entry = (volume: number) => ({
+  item:
+    books.find((b) => b.series_id === seriesRows[0].id && b.volume === volume)
+      ?.id ?? null,
+  series: SERIES[0].title,
+  number: String(volume),
+  volume: '2021',
+  year: '',
+});
+const lists: Record<string, any>[] = [
+  {
+    id: 'list:1',
+    name: 'Nebula event',
+    description: 'A mock reading list with a book that is not there.',
+    ordered: true,
+    public: false,
+    mine: true,
+    entries: [1, 2, 4, 9].map(entry),
+    filter: null,
+    updated_at: '',
+  },
+];
+
+const trackerAccounts = [
+  { service: 'anilist', name: 'Mock', error: null as string | null },
+];
+let searched = false;
+const backups = [
+  {
+    name: 'before-restore-1.cosmicbackup',
+    made_at: '2026-01-05T10:00:00Z',
+    version: '3.0.0',
+    size: 81234,
+    counts: { book: 26, series: 5 } as Record<string, number>,
+    folders: ['/mock/library'],
+  },
+];
+const userConfig: Record<string, unknown> = {
+  Page_Counter: true,
+  Background_color: 'rgb(0,0,0)',
+};
+const changes: Record<string, Record<string, unknown>> = {};
+const reviews: Record<string, any> = {};
 const bookmarks: { id: string; book_id: string; page: number }[] = [];
 
 export function installTauriMock() {
@@ -279,7 +347,15 @@ export function installTauriMock() {
         case 'get_app_version':
           return '3.0.0-mock';
         case 'get_user_config':
-          return { Page_Counter: true, Background_color: 'rgb(0,0,0)' };
+          return userConfig;
+        case 'write_user_config':
+          Object.assign(userConfig, a.config);
+          return null;
+        case 'update_fields': {
+          const { id, fields } = a.payload;
+          changes[id] = { ...changes[id], ...fields };
+          return null;
+        }
         case 'get_all_books':
           return books.map(toBook);
         case 'get_all_series':
@@ -294,6 +370,159 @@ export function installTauriMock() {
           return toSeries(
             seriesRows.find((s) => s.id === a.seriesId) ?? seriesRows[0]
           );
+        case 'cosmic_list_servers':
+        case 'cosmic_offline_list':
+          return [];
+        case 'opds_list':
+          return [
+            opdsCatalog,
+            { ...opdsCatalog, id: 'nas', name: 'Comics (nas)', kind: 'smb' },
+          ];
+        case 'opds_add':
+        case 'remote_add':
+        case 'remote_connect':
+          return opdsCatalog;
+        case 'remote_begin':
+          return { page: '', code: null, secret: 's' };
+        case 'remote_icloud':
+          return '/mock/iCloud';
+        case 'opds_browse':
+          return {
+            title: a.link ? 'Series' : 'Komga',
+            next: null,
+            search: 'https://komga.example.org/search?q={searchTerms}',
+            entries: a.link
+              ? [1, 2, 3].map((n) => ({
+                  title: `Saga ${n}`,
+                  summary: 'Two soldiers from opposite sides of a war.',
+                  authors: ['Brian K. Vaughan'],
+                  image: null,
+                  feed: null,
+                  file: `https://komga.example.org/${n}.cbz`,
+                  format: 'cbz',
+                  path: n === 1 ? '/opds/saga.cbz' : null,
+                }))
+              : ['Recently added', 'All series'].map((title) => ({
+                  title,
+                  summary: '',
+                  authors: [],
+                  image: null,
+                  feed: `https://komga.example.org/${title}`,
+                  file: null,
+                  format: null,
+                  path: null,
+                })),
+          };
+        case 'tracker_status':
+          return trackerAccounts;
+        case 'tracker_connect':
+          trackerAccounts.push({
+            service: a.service,
+            name: 'Mock',
+            error: null,
+          });
+          return trackerAccounts[trackerAccounts.length - 1];
+        case 'tracker_links':
+          return trackerAccounts.map(({ service }) => ({
+            service,
+            media: '',
+            title: '',
+            page: null,
+            automatic: true,
+          }));
+        case 'tracker_search':
+          return [{ id: '1', title: a.query }];
+        case 'list_backups':
+          return backups;
+        case 'create_backup':
+        case 'import_backup':
+          backups.unshift({
+            ...backups[0],
+            name: `cosmic-${backups.length}.cosmicbackup`,
+            made_at: new Date().toISOString(),
+          });
+          return backups[0];
+        case 'delete_backup':
+          backups.splice(
+            backups.findIndex((b) => b.name === a.name),
+            1
+          );
+          return null;
+        case 'find_duplicates':
+          searched = true;
+          return null;
+        case 'get_duplicates':
+          return {
+            running: false,
+            done: 26,
+            total: 26,
+            searched_at: searched ? new Date().toISOString() : null,
+            groups: searched
+              ? [true, false].map((identical, i) => ({
+                  identical,
+                  books: [0, 1].map((n) => ({
+                    id: books[i * 8 + n].id,
+                    file: `/mock/library/${books[i * 8 + n].title}.cbz`,
+                    size: 5e7 + (identical ? 0 : n * 1e7),
+                  })),
+                }))
+              : [],
+            pages: searched
+              ? [1, 2, 3].map((n) => ({
+                  key: `page-${n}`,
+                  preview: coverUri('Advert', n * 90),
+                  places: books
+                    .slice(0, 3 + n)
+                    .map((b) => ({ id: b.id, page: 9 })),
+                }))
+              : [],
+          };
+        case 'remove_duplicates':
+          return { changed: a.remove.length, errors: [] };
+        case 'remove_repeated_pages':
+          return { changed: 4, errors: [] };
+        case 'get_reviews':
+          return a.item
+            ? [reviews[a.item]].filter(Boolean)
+            : Object.values(reviews);
+        case 'save_review':
+          return (reviews[a.review.item] = {
+            ...a.review,
+            updated_at: new Date().toISOString(),
+          });
+        case 'get_lists':
+          return lists;
+        case 'save_list': {
+          const saved = {
+            id: `list:${lists.length + 1}`,
+            description: '',
+            ordered: false,
+            public: false,
+            mine: true,
+            entries: [],
+            filter: null,
+            updated_at: '',
+            ...a.list,
+          };
+          const at = lists.findIndex((l) => l.id === saved.id);
+          if (at >= 0) lists[at] = saved;
+          else lists.push(saved);
+          return saved;
+        }
+        case 'delete_list':
+          lists.splice(
+            lists.findIndex((l) => l.id === a.listId),
+            1
+          );
+          return null;
+        case 'tracker_send_everything':
+          return 3;
+        case 'get_annotations':
+          return annotations.filter((n) => n.book_id === a.bookId);
+        case 'save_annotation':
+          return a.annotation;
+        case 'delete_annotation':
+          return null;
         case 'get_bookmarks':
           return bookmarks.filter((b) => !a.bookId || b.book_id === a.bookId);
         case 'create_bookmark':
@@ -359,16 +588,185 @@ export function installTauriMock() {
         case 'streaming_server_get_ips':
           return ['http://192.168.1.10:8089'];
         case 'streaming_remote_books':
-          return [1, 2, 3].map((n) => ({ id: `desktop-${n}`, title: `Nebula Riders #${n}`, page_count: PAGES_PER_BOOK, series_id: 'desktop-series', series_title: 'Nebula Riders', last_page: 0 }));
+          return [1, 2, 3].map((n) => ({
+            id: `desktop-${n}`,
+            title: `Nebula Riders #${n}`,
+            page_count: PAGES_PER_BOOK,
+            series_id: 'desktop-series',
+            series_title: 'Nebula Riders',
+            last_page: 0,
+          }));
         case 'streaming_remote_page':
           return pageUri(String(a.bookId), Number(a.page));
         case 'streaming_remote_progress':
+        case 'plugin_list':
+          return [mockPlugin];
+        case 'plugin_catalog':
+          return {
+            plugins: [
+              {
+                id: 'mangadex',
+                name: 'MangaDex',
+                description: '',
+                version: '1.1.0',
+                url: 'https://example.com/mangadex.js',
+                catalog: 'Cosmic Comics',
+              },
+              {
+                id: 'webcomic',
+                name: 'Some webcomic',
+                description: 'One page a day',
+                version: '1.0.0',
+                url: 'https://example.com/webcomic.js',
+                catalog: 'Friends of comics',
+              },
+            ],
+            catalogs: ['https://example.com/index.json'],
+            failed: [],
+          };
+        case 'plugin_inspect':
+          return {
+            key: 'x',
+            manifest: { ...mockPlugin, version: '1.1.0' },
+            installed: '1.0.0',
+            new_hosts: ['*.mangadex.network'],
+          };
+        case 'plugin_browse':
+          return seriesRows.map((s) => ({
+            id: s.id,
+            title: s.title,
+            subtitle: '2024 · ongoing',
+            cover: null,
+          }));
+        case 'plugin_details':
+          return {
+            id: a.item,
+            title: 'Kaiju Cafe',
+            description: 'Coffee, and monsters.',
+            writers: ['A. Writer'],
+            artists: ['An Artist'],
+            genres: [],
+            year: '2024',
+            status: 'ongoing',
+            cover: null,
+            chapters: ['1', '2', '3'].map((number) => ({
+              id: number,
+              title: number === '2' ? 'The big cup' : '',
+              number,
+              volume: '1',
+              language: 'en',
+              group: 'Fans',
+              date: '2024-05-01',
+              cover: null,
+            })),
+          };
+        case 'plugin_download':
+          return '/mock/library/Kaiju Cafe/Vol 1';
+        case 'get_page_text':
+          return {
+            lang: 'eng',
+            blocks: [
+              {
+                x: 0.5,
+                y: 0.05,
+                w: 0.3,
+                h: 0.2,
+                text: 'WHERE DID YOU\nHIDE THE MAP?',
+              },
+            ],
+          };
+        case 'get_text_coverage':
+          return [];
+        case 'search_text':
+          return [
+            {
+              book_id: 'book:series-0-vol-2',
+              page: 4,
+              block: {
+                x: 0,
+                y: 0,
+                w: 0.2,
+                h: 0.1,
+                text: 'WHERE DID YOU\nHIDE THE MAP?',
+              },
+            },
+          ];
+        case 'translate_text':
+          return (a.texts as string[]).map((text) => `[${a.to}] ${text}`);
+        case 'stats_get_year':
+          return {
+            year: a.year,
+            years: [2026, 2025],
+            secs: 512400,
+            pages: 9412,
+            finished: 143,
+            new_series: 12,
+            active_days: 201,
+            longest_streak: 23,
+            months: [40, 30, 55, 20, 60, 70, 90, 120, 50, 44, 38, 61].map(
+              (n) => n * 760
+            ),
+            weekdays: [1, 2, 1, 3, 4, 9, 7],
+            hours: Array.from({ length: 24 }, (_, h) => (h === 21 ? 9 : 1)),
+            busiest_day: { date: '2026-08-15', secs: 16200 },
+            longest_session_secs: 7200,
+            top_series: [
+              'Kaiju Cafe',
+              'Saga',
+              'Bone',
+              'Monstress',
+              'Akira',
+            ].map((key, i) => ({ key, secs: 72000 - i * 12000 })),
+            genres: [
+              { key: 'Science fiction', count: 40 },
+              { key: 'Fantasy', count: 22 },
+            ],
+            creators: [
+              { key: 'Fiona Staples', count: 30 },
+              { key: 'Jeff Smith', count: 9 },
+            ],
+            first_finished: { title: 'Saga 01', date: '2026-01-02' },
+            last_finished: { title: 'Akira 06', date: '2026-12-20' },
+            loved: ['Saga 01', 'Bone 04'],
+          };
+        case 'get_panels':
+          return [
+            { x: 0.04, y: 0.03, w: 0.44, h: 0.3 },
+            { x: 0.52, y: 0.03, w: 0.44, h: 0.3 },
+            { x: 0.04, y: 0.36, w: 0.92, h: 0.6 },
+          ];
+        case 'sync_auto':
+          return a.enabled ?? true;
+        case 'sync_now':
         case 'sync_stop':
           return null;
         case 'sync_start':
-          return { device: { id: 'mock-phone', name: 'Phone', platform: 'ios', version: '3.0' }, pin: '123456', port: 8080, addresses: [], discoverable: true };
+          return {
+            device: {
+              id: 'mock-phone',
+              name: 'Phone',
+              platform: 'ios',
+              version: '3.0',
+            },
+            pin: '123456',
+            port: 8080,
+            addresses: [],
+            discoverable: true,
+          };
         case 'sync_peers':
-          return mobile ? [{ id: 'mock-desktop', name: 'Desktop', platform: 'macos', paired: true, online: true, addresses: ['127.0.0.1:8089'], last_sync: null }] : [];
+          return mobile
+            ? [
+                {
+                  id: 'mock-desktop',
+                  name: 'Desktop',
+                  platform: 'macos',
+                  paired: true,
+                  online: true,
+                  addresses: ['127.0.0.1:8089'],
+                  last_sync: null,
+                },
+              ]
+            : [];
         case 'organizer_scan_folder':
           return [];
         case 'organizer_apply':
@@ -386,7 +784,6 @@ export function installTauriMock() {
         case 'list_images_in_directory':
         case 'list_extracted_images':
           return Array.from({ length: PAGES_PER_BOOK }, (_, i) => pageName(i));
-        case 'detect_panels':
         case 'get_credential_definitions':
         case 'get_all_scan_paths':
         case 'jellyfin_list_servers':

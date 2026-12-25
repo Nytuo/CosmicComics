@@ -7,22 +7,27 @@ import {
   ExternalLink,
   RefreshCw,
   SearchCheck,
-  Star,
   Calendar,
   Trash2,
   FolderOpen,
+  Gauge,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
+import { Progress } from '@/components/ui/progress';
 import { Card, CardContent } from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
 import { ActionButton } from '../../../common/ActionButton.tsx';
 import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum } from '@/utils/utils.ts';
 import { openPath } from '@tauri-apps/plugin-opener';
+import { canEdit, isServerItem } from '@/lib/backend';
 import { ToasterHandler } from '../../../common/ToasterHandler.tsx';
 import { useMobileLayout } from '@/hooks/use-mobile-layout.ts';
 import MobileHeroCard from '@/components/mobile/MobileHeroCard.tsx';
+import AddToListButton from '@/components/collectionner/lists/AddToListButton.tsx';
+import Stars from '@/components/collectionner/review/Stars.tsx';
+import WantButton from '@/components/collectionner/lists/WantButton.tsx';
+import OfflineButton from '@/components/collectionner/server/OfflineButton.tsx';
 import { DownloaderAction, type HeroCardProps } from './heroShared.tsx';
 
 function DesktopHeroCard({
@@ -53,11 +58,17 @@ function DesktopHeroCard({
   remote,
   playLabel,
   extraActions,
+  progress,
 }: HeroCardProps) {
   const { t } = useTranslation();
   const isVolume = type === 'volume';
   const book = TheBook as DisplayBook;
   const series = TheBook as DisplaySeries;
+  const onServer = isServerItem(TheBook.id);
+  const editable = !remote && canEdit(TheBook.id);
+  const matched = provider !== providerEnum.MANUAL && !isNaN(provider);
+  // A server's books come from its folders, so all of them can be matched.
+  const canRematch = matched || onServer;
 
   return (
     <>
@@ -122,127 +133,94 @@ function DesktopHeroCard({
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
                 {statusBadge}
-                {favorite && (
-                  <Badge variant="destructive">
-                    <Heart className="h-3 w-3 mr-1 fill-current" />
-                    {t('favorite')}
-                  </Badge>
+                {dateDisplay && dateDisplay !== '?' && (
+                  <span className="flex items-center gap-1.5">
+                    <Calendar className="h-4 w-4" />
+                    {dateDisplay}
+                  </span>
                 )}
-              </div>
-
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Calendar className="h-4 w-4" />
-                <span>{dateDisplay}</span>
+                {type === 'series' &&
+                  provider !== providerEnum.Marvel &&
+                  !!series.score && (
+                    <span className="flex items-center gap-1.5">
+                      <Gauge className="h-4 w-4" />
+                      {Math.round(series.score)} / 100
+                    </span>
+                  )}
               </div>
 
               {!remote && (
-                <div className="flex items-center gap-1.5">
-                  {[1, 2, 3, 4, 5].map((star) => (
-                    <Star
-                      key={star}
-                      className={`h-5 w-5 cursor-pointer transition-colors ${
-                        rating !== null && star <= rating
-                          ? 'fill-yellow-400 text-yellow-400'
-                          : 'text-muted-foreground hover:text-yellow-300'
-                      }`}
-                      onClick={() => onRatingChange(star)}
-                    />
-                  ))}
-                </div>
+                <Stars
+                  value={rating}
+                  onChange={onRatingChange}
+                  size="size-5"
+                  className="-ml-2.5 [&>button]:size-9"
+                />
               )}
 
-              {type === 'series' &&
-                provider !== providerEnum.Marvel &&
-                series.score != null &&
-                series.score !== 0 && (
-                  <div className="flex items-center gap-3">
-                    <div className="relative inline-flex items-center justify-center w-14 h-14">
-                      <svg className="w-14 h-14 -rotate-90">
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r="22"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="3"
-                          className="text-muted-foreground/20"
-                        />
-                        <circle
-                          cx="28"
-                          cy="28"
-                          r="22"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="3"
-                          className="text-primary"
-                          strokeDasharray={`${2 * Math.PI * 22}`}
-                          strokeDashoffset={`${2 * Math.PI * 22 * (1 - series.score / 100)}`}
-                          strokeLinecap="round"
-                        />
-                      </svg>
-                      <span className="absolute text-sm font-semibold">
-                        {Math.round(series.score)}
-                      </span>
-                    </div>
-                    <span className="text-sm text-muted-foreground">/ 100</span>
-                  </div>
-                )}
+              {progress && (
+                <div className="max-w-sm space-y-1.5">
+                  <Progress
+                    value={
+                      progress.total
+                        ? (100 * progress.read) / progress.total
+                        : 0
+                    }
+                    className="h-2"
+                  />
+                  <p className="text-sm text-muted-foreground">
+                    {progress.label}
+                  </p>
+                </div>
+              )}
 
               <Separator />
 
               <div className="space-y-3">
                 {isVolume && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="default"
-                      size="sm"
-                      onClick={onPlay}
-                      disabled={!hasFile}
-                      className="gap-1.5"
-                    >
-                      <BookOpen className="h-4 w-4" />
-                      {playLabel ?? (hasFile ? t('mkread') : t('noFile'))}
-                    </Button>
-                    {extraActions}
-                    <Separator orientation="vertical" className="h-6" />
-                    <ActionButton
-                      type="done"
-                      status={book.read}
-                      onClick={onStatusRead}
-                      unsettext={t('mkread')}
-                      settext={t('READ')}
-                    />
-                    {onStatusReading && (
-                      <ActionButton
-                        type="doing"
-                        status={book.reading}
-                        onClick={onStatusReading}
-                        unsettext={t('mkreading')}
-                        settext={t('READING')}
-                      />
-                    )}
-                    <ActionButton
-                      type="todo"
-                      status={book.unread}
-                      onClick={onStatusUnread}
-                      unsettext={t('mkunread')}
-                      settext={t('mkunread')}
-                    />
-                    <ActionButton
-                      type="favorite"
-                      status={favorite}
-                      onClick={onFavoriteToggle}
-                      unsettext={t('toogle_fav')}
-                      settext={t('favoriteParenthesis')}
-                    />
-                  </div>
-                )}
-
-                {!isVolume && (
                   <>
                     <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={onPlay}
+                        disabled={!hasFile}
+                        className="gap-1.5"
+                      >
+                        <BookOpen className="h-4 w-4" />
+                        {playLabel ?? (hasFile ? t('mkread') : t('noFile'))}
+                      </Button>
+                      {extraActions}
+                      <OfflineButton item={TheBook} isBook />
+                      {!remote && <WantButton item={TheBook} />}
+                      {!remote && <AddToListButton item={TheBook} />}
+                    </div>
+                    <div className="flex flex-wrap items-start gap-2">
+                      <ActionButton
+                        type="done"
+                        status={book.read}
+                        onClick={onStatusRead}
+                        unsettext={t('mkread')}
+                        settext={t('READ')}
+                      />
+                      {onStatusReading && (
+                        <ActionButton
+                          type="doing"
+                          status={book.reading}
+                          onClick={onStatusReading}
+                          unsettext={t('mkreading')}
+                          settext={t('READING')}
+                        />
+                      )}
+                      <ActionButton
+                        type="todo"
+                        status={book.unread}
+                        onClick={onStatusUnread}
+                        unsettext={t('mkunread')}
+                        settext={t('mkunread')}
+                      />
                       <ActionButton
                         type="favorite"
                         status={favorite}
@@ -251,15 +229,33 @@ function DesktopHeroCard({
                         settext={t('favoriteParenthesis')}
                       />
                     </div>
-                    <div className="text-sm text-muted-foreground">
-                      {t(
-                        'Use the volumes below to mark individual issues as read'
-                      )}
-                    </div>
                   </>
                 )}
 
-                {!remote && (
+                {!isVolume && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={onFavoriteToggle}
+                      aria-pressed={favorite}
+                      className="gap-1.5"
+                    >
+                      <Heart
+                        className={
+                          'h-4 w-4' +
+                          (favorite ? ' fill-red-500 text-red-500' : '')
+                        }
+                      />
+                      {t('favorite')}
+                    </Button>
+                    <OfflineButton item={TheBook} isBook={false} />
+                    <WantButton item={TheBook} />
+                    <AddToListButton item={TheBook} />
+                  </div>
+                )}
+
+                {editable && (
                   <div className="flex items-center gap-1 rounded-md border border-border bg-muted/40 p-1 w-fit">
                     <Button
                       variant="ghost"
@@ -273,25 +269,29 @@ function DesktopHeroCard({
                       </span>
                     </Button>
 
-                    <Separator orientation="vertical" className="h-5" />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={async () => {
-                        try {
-                          await openPath(TheBook.path);
-                        } catch (error) {
-                          console.error(error);
-                          ToasterHandler(t('errorOpeningFolder'), 'error');
-                        }
-                      }}
-                      className="gap-1.5 h-8 px-2.5"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline text-xs">
-                        {t('open-folder')}
-                      </span>
-                    </Button>
+                    {!onServer && (
+                      <>
+                        <Separator orientation="vertical" className="h-5" />
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={async () => {
+                            try {
+                              await openPath(TheBook.path);
+                            } catch (error) {
+                              console.error(error);
+                              ToasterHandler(t('errorOpeningFolder'), 'error');
+                            }
+                          }}
+                          className="gap-1.5 h-8 px-2.5"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline text-xs">
+                            {t('open-folder')}
+                          </span>
+                        </Button>
+                      </>
+                    )}
 
                     {provider !== providerEnum.MANUAL && !isNaN(provider) && (
                       <>
@@ -310,7 +310,7 @@ function DesktopHeroCard({
                       </>
                     )}
 
-                    {provider !== providerEnum.MANUAL && !isNaN(provider) && (
+                    {canRematch && (
                       <>
                         <Separator orientation="vertical" className="h-5" />
                         <Button

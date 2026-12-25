@@ -5,6 +5,7 @@ import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
 import { providerEnum, tryToParse } from '@/utils/utils.ts';
 import { getProvider } from '@/API/providers';
 import { resolveImageUrl } from '@/utils/imageUrl';
+import { isServerItem } from '@/lib/backend';
 import { ToasterHandler } from '../../../common/ToasterHandler.tsx';
 import type { IMarvelUnlimitedDownloadProgress } from '@/interfaces/IMarvelUnlimited';
 import type { IDCInfiniteDownloadProgress } from '@/interfaces/IDCInfinite';
@@ -31,6 +32,7 @@ export interface ContentViewerProps {
     book: BookOrSeries,
     provider: any
   ) => void;
+  onOpenSeries?: (series: DisplaySeries) => void;
   onDownloaderDetailPage?: (comic: any) => void;
   downloadProgress?:
     | IMarvelUnlimitedDownloadProgress
@@ -224,6 +226,8 @@ export function useContentViewer({
     });
 
     if (!seriesPath || seriesPath === '' || seriesPath === 'null') return;
+    // A server links its own files when it scans.
+    if (isServerItem(seriesId)) return;
 
     const metronNumId = parseInt(
       (TheBook as DisplaySeries).external_id?.replace(/[^0-9]/g, '') || '0',
@@ -405,7 +409,9 @@ export function useContentViewer({
     if (imgUrl) {
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.src = imgUrl;
+      img.src = isServerItem(imgUrl)
+        ? (resolveImageUrl(imgUrl) ?? imgUrl)
+        : imgUrl;
       img.onload = () => {
         try {
           const color = getColorSync(img, { colorSpace: 'rgb' })?.array();
@@ -472,7 +478,7 @@ export function useContentViewer({
 
   const handlePlay = async () => {
     if (type === 'volume') {
-      await TauriAPI.updateBookStatusOne('reading', TheBook.id);
+      await TauriAPI.markWhileReading('reading', TheBook.id);
       localStorage.setItem('currentBook', TheBook.path);
       window.location.href = '/viewer';
     } else {
@@ -506,7 +512,7 @@ export function useContentViewer({
       if (type === 'volume') {
         await TauriAPI.updateBookStatusOne('read', TheBook.id);
       } else {
-        await TauriAPI.updateBookStatusAll('read', TheBook.title);
+        await TauriAPI.updateSeriesStatus('read', TheBook);
       }
       ToasterHandler(t('mkread'), 'success');
       if (onRefresh) await onRefresh();
@@ -520,7 +526,7 @@ export function useContentViewer({
       if (type === 'volume') {
         await TauriAPI.updateBookStatusOne('reading', TheBook.id);
       } else {
-        await TauriAPI.updateBookStatusAll('reading', TheBook.title);
+        await TauriAPI.updateSeriesStatus('reading', TheBook);
       }
       ToasterHandler(t('mkreading'), 'success');
       if (onRefresh) await onRefresh();
@@ -534,7 +540,7 @@ export function useContentViewer({
       if (type === 'volume') {
         await TauriAPI.updateBookStatusOne('unread', TheBook.id);
       } else {
-        await TauriAPI.updateBookStatusAll('unread', TheBook.title);
+        await TauriAPI.updateSeriesStatus('unread', TheBook);
       }
       ToasterHandler(t('mkunread'), 'success');
       if (onRefresh) await onRefresh();
@@ -597,15 +603,20 @@ export function useContentViewer({
     }
   };
 
-  const handleRatingChange = (star: number) => {
-    const newValue = star === rating ? null : star;
-    setRating(newValue);
-    if (newValue === null) return;
-    TauriAPI.updateRating(
-      type === 'volume' ? 'book' : 'series',
-      TheBook.id,
-      newValue
-    );
+  const handleRatingChange = async (stars: number | null) => {
+    const before = rating;
+    setRating(stars);
+    try {
+      // 0 takes the rating away.
+      await TauriAPI.updateRating(
+        type === 'volume' ? 'book' : 'series',
+        TheBook.id,
+        stars ?? 0
+      );
+    } catch (err) {
+      setRating(before);
+      ToasterHandler(String(err), 'error');
+    }
   };
 
   const getTitle = (name: string): string => {
@@ -713,7 +724,8 @@ export function useContentViewer({
         ? String(series).split('_')[2]?.replaceAll('$', ' ')
         : t('unknown');
     }
-    return extra?.series_name || book.series_id || t('unknown');
+    // The id of the series says nothing to a reader.
+    return extra?.series_name || '';
   };
 
   const getDateDisplay = (tFn: (k: string) => string): React.ReactNode => {
@@ -775,7 +787,8 @@ export function useContentViewer({
           ? '?'
           : endParsed;
     }
-    return `${startYear} — ${endYear}`;
+    const years = [startYear, endYear].filter((y) => y !== '?' && y !== '');
+    return years.length ? years.join(' — ') : null;
   };
 
   const getStatusBadgeInfo = (): {
@@ -811,7 +824,7 @@ export function useContentViewer({
       if (startDate === new Date().getFullYear())
         return { variant: 'secondary', icon: 'BookOpen', text: 'ENDSOON' };
     }
-    return { variant: 'destructive', icon: 'HelpCircle', text: 'UNKNOWN' };
+    return null;
   };
 
   return {

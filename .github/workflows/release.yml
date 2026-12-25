@@ -530,6 +530,9 @@ jobs:
       - name: Allow local network discovery
         run: node src/scripts/android-multicast.cjs
 
+      - name: Add the home screen widget
+        run: node src/scripts/android-widget.cjs
+
       # Android refuses to install an APK that has no signature at all, so even
       # a GitHub-only build is signed. With the keystore secrets it uses your
       # stable key (users can update in place). Without them it uses a key made
@@ -726,9 +729,12 @@ jobs:
           BUILD_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          PLIST=src/src-tauri/gen/apple/cosmiccomics_iOS/Info.plist
-          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION%%[-+]*}" "$PLIST"
-          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" "$PLIST"
+          # The widget has to carry the version of the app.
+          for TARGET in cosmiccomics_iOS CosmicWidget; do
+            PLIST=src/src-tauri/gen/apple/$TARGET/Info.plist
+            /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${VERSION%%[-+]*}" "$PLIST"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${BUILD_NUMBER}" "$PLIST"
+          done
 
       - name: Import Apple Distribution certificate
         env:

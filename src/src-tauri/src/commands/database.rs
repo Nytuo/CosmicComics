@@ -1,10 +1,9 @@
 // Database-related Tauri commands — now using SurrealDB
 use crate::commands::state::AppState;
 use crate::models::{build_field_schema, DisplayBook, DisplaySeries, FieldSchema, SeriesRecord};
-use crate::providers::provider_trait::Provider;
-use crate::providers::registry::get_provider;
-use crate::providers::{ProviderKind, SearchCandidate};
+use crate::providers::ProviderKind;
 use crate::repositories::surreal_repo::SurrealRepo;
+use crate::services::{metadata_service, scan_service};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -13,7 +12,7 @@ use tauri::State;
 use tokio::sync::Mutex;
 use tracing::{debug, error, info};
 
-async fn get_repo(state: &State<'_, AppState>) -> Result<SurrealRepo, String> {
+pub(crate) async fn get_repo(state: &State<'_, AppState>) -> Result<SurrealRepo, String> {
     let config = state.config.lock().await;
     let base_path = config.base_path.clone();
     drop(config);
@@ -113,7 +112,7 @@ pub async fn get_books_by_series(
     if let Ok(Some(series)) = repo.get_series_by_id(&series_id).await {
         if !series.path.is_empty() {
             info!("[get_books_by_series] Scanning folder: {}", series.path);
-            scan_books_in_folder(&series.path, &series, &repo).await;
+            scan_service::scan_books_in_folder(&series.path, &series, &repo).await;
 
             let books = repo.get_books_by_series(&series_id).await.map_err(|e| {
                 error!("Error getting books after scan: {}", e);
@@ -188,6 +187,9 @@ pub async fn update_book_status_all(
             repo.update_reading_status(&id, read, reading, unread)
                 .await
                 .map_err(|e| format!("{}", e))?;
+            if read {
+                super::trackers::finished(&repo, &id).await;
+            }
         }
     }
     Ok(())
@@ -209,7 +211,12 @@ pub async fn update_book_status_one(
     };
     repo.update_reading_status(&book_id, read, reading, unread)
         .await
-        .map_err(|e| format!("{}", e))
+        .map_err(|e| format!("{}", e))?;
+    if read {
+        super::trackers::finished(&repo, &book_id).await;
+    }
+    super::sync::changed();
+    Ok(())
 }
 
 /// Update specific fields on a book or series.
@@ -457,47 +464,7 @@ pub async fn create_manual_book(
     use crate::models::book::BookRecord;
 
     let repo = get_repo(&state).await?;
-    let mut book = BookRecord::default();
-    book.provider_id = ProviderKind::Manual.id();
-    book.provider_name = ProviderKind::Manual.name().to_string();
-    book.external_id = format!("manual_{}", chrono::Utc::now().timestamp_millis());
-
-    if let Some(Value::String(v)) = fields.get("title") {
-        book.title = v.clone();
-    }
-    if let Some(Value::String(v)) = fields.get("path") {
-        book.path = v.clone();
-    }
-    if let Some(Value::String(v)) = fields.get("cover_url") {
-        book.cover_url = Some(v.clone());
-    }
-    if let Some(Value::String(v)) = fields.get("description") {
-        book.description = Some(v.clone());
-    }
-    if let Some(Value::String(v)) = fields.get("issue_number") {
-        book.issue_number = Some(v.clone());
-    }
-    if let Some(Value::String(v)) = fields.get("format") {
-        book.format = Some(v.clone());
-    }
-    if let Some(Value::Number(v)) = fields.get("page_count") {
-        book.page_count = v.as_i64().unwrap_or(0);
-    }
-
-    let known_keys = [
-        "title",
-        "path",
-        "cover_url",
-        "description",
-        "issue_number",
-        "format",
-        "page_count",
-    ];
-    for (k, v) in &fields {
-        if !known_keys.contains(&k.as_str()) {
-            book.extra.insert(k.clone(), v.clone());
-        }
-    }
+    let book = BookRecord::from_form(&fields);
 
     let created = repo.create_book(book).await.map_err(|e| {
         error!("Error creating manual book: {}", e);
@@ -515,33 +482,7 @@ pub async fn create_manual_series(
     fields: HashMap<String, Value>,
 ) -> Result<DisplaySeries, String> {
     let repo = get_repo(&state).await?;
-    let mut series = SeriesRecord::default();
-    series.provider_id = ProviderKind::Manual.id();
-    series.provider_name = ProviderKind::Manual.name().to_string();
-    series.external_id = format!("manual_{}", chrono::Utc::now().timestamp_millis());
-
-    if let Some(Value::String(v)) = fields.get("title") {
-        series.title = v.clone();
-    }
-    if let Some(Value::String(v)) = fields.get("path") {
-        series.path = v.clone();
-    }
-    if let Some(Value::String(v)) = fields.get("cover_url") {
-        series.cover_url = Some(v.clone());
-    }
-    if let Some(Value::String(v)) = fields.get("description") {
-        series.description = Some(v.clone());
-    }
-    if let Some(Value::String(v)) = fields.get("status") {
-        series.status = Some(v.clone());
-    }
-
-    let known_keys = ["title", "path", "cover_url", "description", "status"];
-    for (k, v) in &fields {
-        if !known_keys.contains(&k.as_str()) {
-            series.extra.insert(k.clone(), v.clone());
-        }
-    }
+    let series = SeriesRecord::from_form(&fields);
 
     let created = repo.create_series(series).await.map_err(|e| {
         error!("Error creating manual series: {}", e);
@@ -579,21 +520,12 @@ pub async fn insert_new_book_by_provider(
     let kind = ProviderKind::from_id(provider_id)
         .ok_or_else(|| format!("Unknown provider ID: {}", provider_id))?;
 
-    let provider_impl = crate::providers::get_provider_or_panic(kind);
-
-    provider_impl
-        .insert_book_surreal(&repo, &external_id, "", None, &creds)
+    let created = metadata_service::insert_book(&repo, kind, &external_id, &creds)
         .await
         .map_err(|e| {
             error!("Error inserting book via provider {}: {}", kind.name(), e);
             format!("Error inserting book via provider {}: {}", kind.name(), e)
         })?;
-
-    let books = repo.get_all_books().await.map_err(|e| format!("{}", e))?;
-    let created = books
-        .into_iter()
-        .find(|b| b.external_id == external_id && b.provider_id == provider_id)
-        .ok_or_else(|| "Book was inserted but could not be retrieved".to_string())?;
 
     info!(
         "Book inserted via provider {}: {:?}",
@@ -657,207 +589,6 @@ pub async fn get_field_schema(provider_id: u8, item_type: String) -> Result<Fiel
     let kind = ProviderKind::from_id(provider_id).unwrap_or(ProviderKind::Manual);
     let provider_name = kind.name().to_string();
     Ok(build_field_schema(kind, &provider_name, &item_type))
-}
-
-fn calculate_series_match_score(search_name: &str, candidate_title: &str) -> f64 {
-    let search_lower = search_name.to_lowercase();
-    let candidate_lower = candidate_title.to_lowercase();
-
-    if search_lower == candidate_lower {
-        return 1.0;
-    }
-
-    if candidate_lower.contains(&search_lower) {
-        let length_ratio = search_lower.len() as f64 / candidate_lower.len() as f64;
-        return 0.8 * length_ratio.max(0.5);
-    }
-
-    if search_lower.contains(&candidate_lower) {
-        return 0.7;
-    }
-
-    let search_words: Vec<&str> = search_lower.split_whitespace().collect();
-    let candidate_words: Vec<&str> = candidate_lower.split_whitespace().collect();
-
-    if search_words.is_empty() || candidate_words.is_empty() {
-        return 0.0;
-    }
-
-    let mut matching_words = 0;
-    for search_word in &search_words {
-        if candidate_words
-            .iter()
-            .any(|cw| cw.contains(search_word) || search_word.contains(cw))
-        {
-            matching_words += 1;
-        }
-    }
-
-    let overlap_score = matching_words as f64 / search_words.len() as f64;
-    overlap_score * 0.6
-}
-
-async fn scan_books_in_folder(folder_path: &str, series: &SeriesRecord, repo: &SurrealRepo) {
-    use crate::models::book::BookRecord;
-
-    let entries = match std::fs::read_dir(folder_path) {
-        Ok(e) => e,
-        Err(e) => {
-            error!(
-                "[scan_books_in_folder] Failed to read directory {}: {}",
-                folder_path, e
-            );
-            return;
-        }
-    };
-
-    let series_id = match &series.id {
-        Some(id) => id.clone(),
-        None => {
-            error!("[scan_books_in_folder] Series has no ID: {}", series.title);
-            return;
-        }
-    };
-
-    let mut books_created = 0;
-    for entry in entries.flatten() {
-        let entry_path = entry.path();
-
-        let is_dir = entry_path.is_dir();
-        let is_file = entry_path.is_file();
-
-        if !is_file && !is_dir {
-            continue;
-        }
-
-        let file_path = entry_path.to_string_lossy().to_string();
-        let file_name = entry_path
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Unknown")
-            .to_string();
-
-        if !crate::utils::is_valid_book_entry(&entry_path) {
-            debug!(
-                "[scan_books_in_folder] Skipping non-book entry: {}",
-                file_name
-            );
-            continue;
-        }
-
-        let issue_number = extract_issue_number(&file_name);
-
-        match repo.get_books_by_path(&file_path).await {
-            Ok(existing) if !existing.is_empty() => {
-                debug!(
-                    "[scan_books_in_folder] Book already exists at path: {}",
-                    file_path
-                );
-                continue;
-            }
-            _ => {}
-        }
-
-        let local = crate::services::local_metadata_service::extract_local_metadata(&entry_path);
-
-        let book = BookRecord {
-            id: None,
-            external_id: format!("manual_book_{}", rand::random::<u32>()),
-            provider_id: series.provider_id,
-            provider_name: series.provider_name.clone(),
-            series_id: Some(series_id.to_string()),
-            title: local.title.unwrap_or_else(|| file_name.clone()),
-            issue_number: local
-                .issue_number
-                .or_else(|| issue_number.map(|n| n.to_string())),
-            description: local.description,
-            format: local.format,
-            page_count: local.page_count.unwrap_or(0),
-            path: file_path,
-            characters: local.characters,
-            creators: local.creators,
-            ..Default::default()
-        };
-
-        match repo.create_book(book).await {
-            Ok(created) => {
-                books_created += 1;
-                debug!("[scan_books_in_folder] Created book: {}", file_name);
-                extract_and_save_book_cover(&created, &entry_path, repo).await;
-            }
-            Err(e) => {
-                error!(
-                    "[scan_books_in_folder] Failed to create book {}: {}",
-                    file_name, e
-                );
-            }
-        }
-    }
-
-    info!(
-        "[scan_books_in_folder] Created {} books for series: {}",
-        books_created, series.title
-    );
-}
-
-async fn extract_and_save_book_cover(
-    book: &crate::models::book::BookRecord,
-    entry_path: &std::path::Path,
-    repo: &SurrealRepo,
-) {
-    let Some(id) = book.id.as_ref() else {
-        return;
-    };
-    let book_path = entry_path.to_string_lossy();
-
-    let Ok(img_data) =
-        crate::services::archive_service::extract_first_image_from_path(&book_path).await
-    else {
-        return;
-    };
-
-    let id_str = id.to_string();
-    let filename = format!("fill_{}", id_str.replace(':', "_"));
-    if let Ok(path) = crate::services::archive_service::save_image_bytes_to_disk(
-        &img_data,
-        &repo.covers_dir,
-        &filename,
-    ) {
-        let mut fields = HashMap::new();
-        fields.insert("cover_url".into(), Value::String(path));
-        if let Err(e) = repo.update_book_fields(&id_str, fields).await {
-            error!(
-                "[scan_books_in_folder] Failed to save cover for book {}: {}",
-                id_str, e
-            );
-        }
-    }
-}
-
-fn extract_issue_number(filename: &str) -> Option<i32> {
-    use regex::Regex;
-
-    let patterns = [
-        r"#(\d+)",        // Spider-Man #23
-        r"\s(\d+)\.",     // Spider-Man 23.cbz
-        r"\s(\d+)\s",     // Spider-Man 23 (something)
-        r"v\d+\s#?(\d+)", // Spider-Man v2 #23
-        r"-(\d+)\.",      // Spider-Man-23.cbz
-    ];
-
-    for pattern in &patterns {
-        if let Ok(re) = Regex::new(pattern) {
-            if let Some(caps) = re.captures(filename) {
-                if let Some(num_str) = caps.get(1) {
-                    if let Ok(num) = num_str.as_str().parse::<i32>() {
-                        return Some(num);
-                    }
-                }
-            }
-        }
-    }
-
-    None
 }
 
 /// Scan all library paths and match books to series.
@@ -924,108 +655,33 @@ pub async fn scan_all_libraries(
                 continue;
             }
 
-            let mut best: Option<(std::sync::Arc<dyn Provider>, SearchCandidate)> = None;
-
-            if sp.local_only {
-                debug!(
-                    "[scan] Library is local-only, skipping provider search for folder: {}",
-                    folder_name
-                );
+            let record = match scan_service::build_series_for_folder(
+                &entry_path,
+                sp.local_only,
+                &creds,
+            )
+            .await
+            {
+                Ok(record) => record,
+                Err(e) => {
+                    error!("Failed to build series record {}: {}", folder_name, e);
+                    continue;
+                }
+            };
+            let manual = record.provider_id == ProviderKind::Manual.id();
+            let saved = if manual {
+                repo.create_series(record).await
             } else {
-                let searchable = crate::providers::searchable_series_providers();
-                let mut all_candidates = Vec::new();
-
-                debug!("[scan] Searching providers for folder: {}", folder_name);
-                for provider in searchable {
-                    if let Ok(mut candidates) =
-                        provider.search_series(&folder_name, None, &creds).await
-                    {
-                        debug!(
-                            "[scan]   {} returned {} candidates",
-                            provider.kind().name(),
-                            candidates.len()
-                        );
-                        for candidate in &mut candidates {
-                            candidate.confidence_score =
-                                calculate_series_match_score(&folder_name, &candidate.title);
-                            debug!(
-                                "[scan]     '{}' score: {:.3}",
-                                candidate.title, candidate.confidence_score
-                            );
-                        }
-                        all_candidates.append(&mut candidates);
+                repo.upsert_series(record).await
+            };
+            match saved {
+                Ok(created) => {
+                    added_count += 1;
+                    if sp.local_only {
+                        scan_service::scan_books_in_folder(&folder_path, &created, &repo).await;
                     }
                 }
-
-                if !all_candidates.is_empty() {
-                    all_candidates.sort_by(|a, b| {
-                        b.confidence_score.partial_cmp(&a.confidence_score).unwrap()
-                    });
-                    let top = &all_candidates[0];
-                    if top.confidence_score > 0.3 {
-                        debug!(
-                            "[scan] MATCH: '{}' from {} (score: {:.3})",
-                            top.title,
-                            top.provider_id.name(),
-                            top.confidence_score
-                        );
-                        if let Some(provider) = get_provider(top.provider_id) {
-                            best = Some((provider, top.clone()));
-                        }
-                    } else {
-                        debug!(
-                            "[scan] NO MATCH: Best score {:.3} < threshold 0.3",
-                            top.confidence_score
-                        );
-                    }
-                }
-            }
-
-            if let Some((provider, candidate)) = best {
-                debug!(
-                    "[scan] Building series from external_id: {} (provider: {})",
-                    candidate.external_id,
-                    provider.kind().name()
-                );
-                match provider
-                    .build_series_record_from_id(&candidate.external_id, &folder_path, &creds)
-                    .await
-                {
-                    Ok(mut record) => {
-                        record.path = folder_path;
-                        if let Err(e) = repo.upsert_series(record).await {
-                            error!("Failed to insert series {}: {}", folder_name, e);
-                        } else {
-                            added_count += 1;
-                        }
-                    }
-                    Err(e) => error!("Failed to build series record {}: {}", folder_name, e),
-                }
-            } else {
-                let local = crate::services::local_metadata_service::extract_local_series_metadata(
-                    &entry_path,
-                );
-                let record = SeriesRecord {
-                    external_id: format!("manual_{}", rand::random::<u32>()),
-                    provider_id: 0,
-                    provider_name: "Manual".into(),
-                    title: local.series_title.unwrap_or_else(|| folder_name.clone()),
-                    description: local.description,
-                    genres: local.genres,
-                    start_date: local.year,
-                    path: folder_path,
-                    ..Default::default()
-                };
-                match repo.create_series(record).await {
-                    Ok(created) => {
-                        added_count += 1;
-                        if sp.local_only {
-                            let book_folder = entry_path.to_string_lossy().to_string();
-                            scan_books_in_folder(&book_folder, &created, &repo).await;
-                        }
-                    }
-                    Err(e) => error!("Failed to insert manual series {}: {}", folder_name, e),
-                }
+                Err(e) => error!("Failed to insert series {}: {}", folder_name, e),
             }
         }
     }
@@ -1034,11 +690,4 @@ pub async fn scan_all_libraries(
         "added_count": added_count,
         "scan_paths_count": scan_paths.len(),
     }))
-}
-
-/// Export the entire database as JSON for backup.
-#[tauri::command]
-pub async fn export_database(state: State<'_, AppState>) -> Result<Value, String> {
-    let repo = get_repo(&state).await?;
-    repo.export_all().await.map_err(|e| format!("{}", e))
 }

@@ -6,6 +6,8 @@ import {
   loadMoreJellyfinBooks,
   type JellyfinLibraryData,
 } from '@/API/jellyfinLibrary.ts';
+import { listOffline } from '@/API/CosmicAPI.ts';
+import { lastFirst } from '@/lib/lastBook.ts';
 import { useForceOffline } from '@/API/forceOffline.ts';
 
 /**
@@ -34,7 +36,11 @@ export function useLibraryData(CosmicComicsTemp: string, refreshKey?: number) {
         setReadingBooks(realBooks.filter((b) => b.reading));
 
         const downloadPath = CosmicComicsTemp + '/downloads';
-        setDownloadBooks(books.filter((b) => b.path?.includes(downloadPath)));
+        const kept = await listOffline().catch(() => []);
+        setDownloadBooks([
+          ...books.filter((b) => b.path?.includes(downloadPath)),
+          ...kept.map((k) => k.book),
+        ]);
       } catch (e) {
         console.error('Failed to load books:', e);
       }
@@ -70,7 +76,7 @@ export function useLibraryData(CosmicComicsTemp: string, refreshKey?: number) {
     [allSeries, jellyfin]
   );
   const reading = useMemo(
-    () => [...readingBooks, ...(jellyfin?.reading ?? [])],
+    () => lastFirst([...readingBooks, ...(jellyfin?.reading ?? [])]),
     [readingBooks, jellyfin]
   );
 

@@ -79,8 +79,11 @@ export default function RematchSkeleton({
   onSuccess?: () => void | Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [selectedProvider, setSelectedProvider] =
-    React.useState<number>(provider);
+  const [selectedProvider, setSelectedProvider] = React.useState<number>(() => {
+    const choices = getRematchableProviders(type);
+    const known = choices.some((p) => p.id === provider);
+    return known ? provider : (choices[0]?.id ?? provider);
+  });
   const [rematchResult, setRematchResult] = React.useState<
     { book: DisplayBook; onclick: () => void }[]
   >([]);

@@ -61,7 +61,7 @@ export function DetailsCard({
           </div>
         )}
 
-        <Separator />
+        {isSeries && series.genres?.length > 0 && <Separator />}
 
         {isBook && isValid(book.issue_number) && (
           <div className="flex items-center gap-2">

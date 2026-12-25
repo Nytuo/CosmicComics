@@ -32,7 +32,7 @@ export interface HeroCardProps {
   onStatusRead: () => void;
   onStatusReading?: () => void;
   onStatusUnread: () => void;
-  onRatingChange: (star: number) => void;
+  onRatingChange: (stars: number | null) => void;
   onEditClick?: () => void;
   onRefreshMeta?: () => void;
   onRematchClick?: () => void;
@@ -42,6 +42,8 @@ export interface HeroCardProps {
   remote?: boolean;
   playLabel?: string;
   extraActions?: React.ReactNode;
+  /** How much of a series is read. */
+  progress?: { read: number; total: number; label: string };
 }
 
 /** Provider download button / progress badge for downloadable (remote) items. */

@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
+import { Puzzle } from 'lucide-react';
 import {
   Tabs,
   TabsList,
@@ -14,7 +15,10 @@ import * as TauriAPI from '@/API/TauriAPI.ts';
 import { ToasterHandler } from '@/components/common/ToasterHandler.tsx';
 import Logger from '@/logger.ts';
 import MarvelUnlimitedDownloader from './MarvelUnlimitedDownloader.tsx';
-import MangaDexDownloader from './MangaDexDownloader.tsx';
+import PluginDownloader from './PluginDownloader.tsx';
+import PluginManager from './PluginManager.tsx';
+import { BUILT_IN, hiddenBuiltIns, saveHiddenBuiltIns } from './builtIn.ts';
+import * as PluginAPI from '@/API/PluginAPI';
 import GetComicsDownloader from './GetComicsDownloader.tsx';
 import DCInfiniteDownloader from './DCInfiniteDownloader.tsx';
 import VizDownloader from './VizDownloader.tsx';
@@ -131,39 +135,96 @@ export default function DownloadersWrapperPage({
   CosmicComicsTemp: string;
 }) {
   const { t } = useTranslation();
+  const [plugins, setPlugins] = React.useState<
+    PluginAPI.InstalledPlugin[] | null
+  >(null);
+  const [managing, setManaging] = React.useState(false);
+  const [hidden, setHidden] = React.useState(hiddenBuiltIns);
+  const [chosen, setChosen] = React.useState<string | null>(null);
+
+  const load = React.useCallback(
+    () =>
+      PluginAPI.listPlugins()
+        .then(setPlugins)
+        .catch((e) => {
+          setPlugins([]);
+          ToasterHandler(String(e), 'error');
+        }),
+    []
+  );
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const hide = (id: string, on: boolean) => {
+    const ids = on ? [...hidden, id] : hidden.filter((h) => h !== id);
+    setHidden(ids);
+    saveHiddenBuiltIns(ids);
+  };
+
+  const screens: Record<string, React.ReactNode> = {
+    marvel: <MarvelUnlimitedDownloader CosmicComicsTemp={CosmicComicsTemp} />,
+    getcomics: <GetComicsDownloader CosmicComicsTemp={CosmicComicsTemp} />,
+    dc: <DCInfiniteDownloader CosmicComicsTemp={CosmicComicsTemp} />,
+    viz: <VizDownloader CosmicComicsTemp={CosmicComicsTemp} />,
+  };
+  const tabs = [
+    ...(plugins ?? [])
+      .filter((p) => p.enabled)
+      .map((plugin) => ({
+        id: `plugin:${plugin.id}`,
+        name: plugin.name,
+        // A change of version or of settings starts it afresh.
+        screen: (
+          <PluginDownloader
+            key={plugin.version + JSON.stringify(plugin.values)}
+            plugin={plugin}
+          />
+        ),
+      })),
+    ...BUILT_IN.filter((b) => !hidden.includes(b.id)).map(({ id, name }) => ({
+      id,
+      name,
+      screen: screens[id],
+    })),
+    { id: 'url', name: t('URL Downloader'), screen: <UrlDownloaderTab /> },
+  ];
+  const current = tabs.some((tab) => tab.id === chosen) ? chosen! : tabs[0].id;
 
   return (
     <div className="w-full space-y-4">
-      <h1 className="text-2xl font-bold">{t('downloaders')}</h1>
-      <Tabs defaultValue="marvel">
-        <TabsList className="flex-wrap h-auto gap-1">
-          <TabsTrigger value="marvel">Marvel Unlimited</TabsTrigger>
-          <TabsTrigger value="mangadex">MangaDex</TabsTrigger>
-          <TabsTrigger value="getcomics">GetComics</TabsTrigger>
-          <TabsTrigger value="dc">DC Infinite</TabsTrigger>
-          <TabsTrigger value="viz">VIZ Media</TabsTrigger>
-          <TabsTrigger value="url">{t('URL Downloader')}</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="marvel">
-          <MarvelUnlimitedDownloader CosmicComicsTemp={CosmicComicsTemp} />
-        </TabsContent>
-        <TabsContent value="mangadex">
-          <MangaDexDownloader CosmicComicsTemp={CosmicComicsTemp} />
-        </TabsContent>
-        <TabsContent value="getcomics">
-          <GetComicsDownloader CosmicComicsTemp={CosmicComicsTemp} />
-        </TabsContent>
-        <TabsContent value="dc">
-          <DCInfiniteDownloader CosmicComicsTemp={CosmicComicsTemp} />
-        </TabsContent>
-        <TabsContent value="viz">
-          <VizDownloader CosmicComicsTemp={CosmicComicsTemp} />
-        </TabsContent>
-        <TabsContent value="url">
-          <UrlDownloaderTab />
-        </TabsContent>
-      </Tabs>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold">{t('downloaders')}</h1>
+        <Button variant="outline" onClick={() => setManaging(true)}>
+          <Puzzle className="size-4" />
+          {t('plugin_manage')}
+        </Button>
+      </div>
+      <PluginManager
+        open={managing}
+        onOpenChange={setManaging}
+        plugins={plugins ?? []}
+        onChanged={load}
+        builtIn={BUILT_IN}
+        hidden={hidden}
+        onHide={hide}
+      />
+      {plugins && (
+        <Tabs value={current} onValueChange={setChosen}>
+          <TabsList className="flex-wrap h-auto gap-1">
+            {tabs.map((tab) => (
+              <TabsTrigger key={tab.id} value={tab.id}>
+                {tab.name}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {tabs.map((tab) => (
+            <TabsContent key={tab.id} value={tab.id}>
+              {tab.screen}
+            </TabsContent>
+          ))}
+        </Tabs>
+      )}
     </div>
   );
 }

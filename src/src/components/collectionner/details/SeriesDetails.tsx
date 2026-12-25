@@ -67,10 +67,13 @@ function SeriesDetails({
       {stateSeries && stateSeries.open && series ? (
         <ContentViewer
           type={'series'}
-          provider={stateSeries.provider}
+          provider={series.provider_id ?? stateSeries.provider}
           TheBook={series}
           handleAddBreadcrumbs={handleAddBreadcrumbs}
           handleChangeToDetails={handleChangeToDetails}
+          onOpenSeries={(other) =>
+            handleChangeToSeries(true, other, other.provider_id)
+          }
           onDelete={onDelete}
           onRefresh={handleRefresh}
           onBack={onBack}

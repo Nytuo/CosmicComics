@@ -22,6 +22,9 @@
     "build": "tauri build",
     "build:vite": "vite build",
     "prebuild:vite": "npm run sync:ios-icons",
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "dev:web": "npm run build:wasm && vite dev --mode web",
+    "build:web": "npm run build:wasm && vite build --mode web",
     "tauri": "tauri",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
@@ -88,6 +91,7 @@
     "sonner": "^2.0.7",
     "tailwind-merge": "^3.5.0",
     "tailwindcss": "^4.2.1",
+    "tesseract.js": "^7.0.0",
     "vaul": "^1.1.2",
     "zod": "^4.3.6"
   },

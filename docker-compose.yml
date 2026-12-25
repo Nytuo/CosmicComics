@@ -1,0 +1,23 @@
+# docker compose up -d, then open http://<this machine>:5577
+# The first visit asks for a setup code: docker compose logs cosmic-comics
+services:
+  cosmic-comics:
+    build: .
+    image: cosmic-comics-server
+    container_name: cosmic-comics
+    restart: unless-stopped
+    ports:
+      - '5577:5577'
+    # The user that owns your books, from `id -u` and `id -g`.
+    user: '1000:1000'
+    environment:
+      COSMIC_NAME: Cosmic Comics
+      # Added at the first start. More can be added from the app.
+      COSMIC_LIBRARIES: Comics=/libraries/comics
+    volumes:
+      - cosmic-data:/data
+      # Read-only is enough: the server never changes your books.
+      - ./comics:/libraries/comics:ro
+
+volumes:
+  cosmic-data:

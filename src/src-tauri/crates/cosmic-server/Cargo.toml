@@ -1,0 +1,48 @@
+[package]
+name = "cosmic-server"
+version = "3.0.0"
+description = "Self-hosted library server for Cosmic Comics"
+authors = ["Nytuo"]
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+name = "cosmic_server"
+
+[[bin]]
+name = "cosmic-server"
+path = "src/main.rs"
+
+[dependencies]
+cosmic-core = { path = "../cosmic-core" }
+cosmic-protocol = { path = "../cosmic-protocol" }
+anyhow = "1"
+argon2 = "0.5"
+base64 = "0.22"
+axum = { version = "0.8", features = ["macros"] }
+chrono = "0.4"
+hex = "0.4"
+image = "0.25"
+md-5 = "0.10"
+notify = "8"
+percent-encoding = "2"
+quick-xml = "0.36"
+rand = "0.9"
+reqwest = { version = "0.12", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+surrealdb = { version = "2", features = ["kv-surrealkv"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "fs", "io-util"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "set-header", "limit"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+zip = "2"
+
+[dev-dependencies]
+cosmic-client = { path = "../cosmic-client" }
+tempfile = "3"
+tar = "0.4"

@@ -5,7 +5,7 @@ use image::{imageops::FilterType, GenericImageView, Pixel};
 use ndarray::Axis;
 #[cfg(all(feature = "ai", desktop))]
 use ndarray::ArrayView;
-use serde::{Deserialize, Serialize};
+use cosmic_core::services::panel_service::Panel;
 use std::collections::HashMap;
 use std::sync::Mutex;
 #[cfg(all(feature = "ai", desktop))]
@@ -22,20 +22,6 @@ const FRAME_CLASS_INDEX: usize = 2;
 const CONFIDENCE_THRESHOLD: f32 = 0.45;
 const NMS_THRESHOLD: f32 = 0.60;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PanelRect {
-    pub x: u32,
-    pub y: u32,
-    pub w: u32,
-    pub h: u32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub enum ReadingDirection {
-    LTR,
-    RTL,
-}
-
 #[cfg(all(feature = "ai", desktop))]
 struct ComputeModel {
     proto: ModelProto,
@@ -46,10 +32,6 @@ struct ComputeModel {
 
 #[cfg(all(feature = "ai", desktop))]
 static MODEL: OnceLock<Mutex<ComputeModel>> = OnceLock::new();
-
-lazy_static::lazy_static! {
-    static ref PANEL_CACHE: Mutex<HashMap<String, Vec<PanelRect>>> = Mutex::new(HashMap::new());
-}
 
 #[cfg(all(feature = "ai", desktop))]
 pub fn eval_onnx_graph(
@@ -351,11 +333,19 @@ pub fn init_model(_model_path: &str) -> Result<(), Box<dyn std::error::Error>> {
     Err("AI support disabled at compile time (feature \"ai\").".into())
 }
 
+/// Whether the model is there: it does better than the plain detection.
 #[cfg(all(feature = "ai", desktop))]
-pub fn detect_panels(
-    image_bytes: &[u8],
-    reading_direction: ReadingDirection,
-) -> Result<Vec<PanelRect>, String> {
+pub fn ready() -> bool {
+    MODEL.get().is_some()
+}
+
+#[cfg(not(all(feature = "ai", desktop)))]
+pub fn ready() -> bool {
+    false
+}
+
+#[cfg(all(feature = "ai", desktop))]
+pub fn detect_panels(image_bytes: &[u8]) -> Result<Vec<Panel>, String> {
     let mutex = MODEL
         .get()
         .ok_or("Model not initialized. Call init_model first.")?;
@@ -425,18 +415,17 @@ pub fn detect_panels(
     let output_view = ArrayView::from_shape(output_shape.as_slice(), output_data.as_slice())
         .map_err(|e| format!("Failed to create output view: {}", e))?;
 
-    let mut panels = post_process_yolo(output_view.into_dyn(), orig_w, orig_h, model_w, model_h);
-
-    sort_panels(&mut panels, reading_direction);
-
-    Ok(panels)
+    Ok(post_process_yolo(
+        output_view.into_dyn(),
+        orig_w,
+        orig_h,
+        model_w,
+        model_h,
+    ))
 }
 
 #[cfg(not(all(feature = "ai", desktop)))]
-pub fn detect_panels(
-    _image_bytes: &[u8],
-    _reading_direction: ReadingDirection,
-) -> Result<Vec<PanelRect>, String> {
+pub fn detect_panels(_image_bytes: &[u8]) -> Result<Vec<Panel>, String> {
     Err("AI support disabled at compile time (feature \"ai\").".to_string())
 }
 
@@ -454,7 +443,7 @@ fn post_process_yolo(
     orig_h: u32,
     model_w: u32,
     model_h: u32,
-) -> Vec<PanelRect> {
+) -> Vec<Panel> {
     let predictions = output.index_axis(Axis(0), 0);
     let rows = predictions.shape()[1];
 
@@ -504,11 +493,11 @@ fn post_process_yolo(
                 return None;
             }
 
-            Some(PanelRect {
-                x: final_x as u32,
-                y: final_y as u32,
-                w: final_w as u32,
-                h: final_h as u32,
+            Some(Panel {
+                x: final_x / orig_w as f32,
+                y: final_y / orig_h as f32,
+                w: final_w / orig_w as f32,
+                h: final_h / orig_h as f32,
             })
         })
         .collect()
@@ -572,38 +561,5 @@ fn iou(a: &Detection, b: &Detection) -> f32 {
         0.0
     } else {
         intersection / union
-    }
-}
-
-fn sort_panels(panels: &mut Vec<PanelRect>, direction: ReadingDirection) {
-    panels.sort_by(|a, b| {
-        let center_a = a.y + a.h / 2;
-        let center_b = b.y + b.h / 2;
-        let tolerance = (a.h.max(b.h) as f32 * 0.3) as u32;
-
-        if (center_a as i64 - center_b as i64).abs() < tolerance as i64 {
-            match direction {
-                ReadingDirection::LTR => a.x.cmp(&b.x),
-                ReadingDirection::RTL => b.x.cmp(&a.x),
-            }
-        } else {
-            a.y.cmp(&b.y)
-        }
-    });
-}
-
-pub fn get_cached(key: &str) -> Option<Vec<PanelRect>> {
-    PANEL_CACHE.lock().ok()?.get(key).cloned()
-}
-
-pub fn set_cached(key: &str, panels: &[PanelRect]) {
-    if let Ok(mut cache) = PANEL_CACHE.lock() {
-        cache.insert(key.to_string(), panels.to_vec());
-    }
-}
-
-pub fn clear_cache() {
-    if let Ok(mut cache) = PANEL_CACHE.lock() {
-        cache.clear();
     }
 }

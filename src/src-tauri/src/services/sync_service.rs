@@ -228,6 +228,8 @@ struct StoreData {
     device_name: String,
     #[serde(default)]
     peers: Vec<Peer>,
+    #[serde(default)]
+    manual_only: bool,
 }
 
 static STORE_LOCK: Mutex<()> = Mutex::new(());
@@ -310,6 +312,20 @@ impl SyncStore {
     pub fn set_device_name(&self, name: &str) -> Result<(), String> {
         let name = name.trim().chars().take(60).collect::<String>();
         self.update(|d| d.device_name = name)
+    }
+
+    /// Whether paired devices exchange changes by themselves.
+    pub fn auto(&self) -> bool {
+        let _guard = STORE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        !self.read().manual_only
+    }
+
+    pub fn set_auto(&self, auto: bool) -> Result<(), String> {
+        self.update(|d| d.manual_only = !auto)
+    }
+
+    pub fn keeps_in_step(&self) -> bool {
+        self.auto() && !self.peers().is_empty()
     }
 
     pub fn peers(&self) -> Vec<Peer> {
@@ -460,7 +476,7 @@ pub fn record_key(id: &str) -> String {
 // Merge
 // ---------------------------------------------------------------------------
 
-const BOOK_USER_FIELDS: &[&str] = &["read", "reading", "unread", "favorite", "last_page", "note"];
+const BOOK_USER_FIELDS: &[&str] = &["read", "reading", "unread", "favorite", "last_page", "last_panel", "note"];
 const BOOK_META_FIELDS: &[&str] = &[
     "description",
     "issue_number",
@@ -617,6 +633,10 @@ fn merged_fields(
                     changes.insert(field.to_string(), value.clone());
                 }
             }
+        }
+        // Devices that know nothing of panels only tell the page.
+        if changes.contains_key("last_page") && remote.get("last_panel").is_none() {
+            changes.insert("last_panel".into(), Value::Null);
         }
         if !changes.is_empty() {
             if let Some(at) = remote.get("updated_at") {
@@ -1233,7 +1253,7 @@ mod db_tests {
             .unwrap();
 
         let id_b = on_b.id.as_ref().unwrap().to_string();
-        b.update_reading_progress(&id_b, 12).await.unwrap();
+        b.update_reading_progress(&id_b, 12, Some(2)).await.unwrap();
 
         let from_b = build_manifest(&b, base_b, "dev-b", "B").await.unwrap();
         let report = merge(&a, base_a, &from_b).await.unwrap();
@@ -1242,7 +1262,7 @@ mod db_tests {
 
         let id_a = on_a.id.as_ref().unwrap().to_string();
         let merged = a.get_book_by_id(&id_a).await.unwrap().unwrap();
-        assert_eq!(merged.last_page, 12);
+        assert_eq!((merged.last_page, merged.last_panel), (12, Some(2)));
 
         let again = merge(&a, base_a, &from_b).await.unwrap();
         assert_eq!(again.books_updated, 0, "a second sync changes nothing");

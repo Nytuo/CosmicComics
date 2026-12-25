@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@/lib/backend';
 import * as TauriAPI from '@/API/TauriAPI';
 import { loadPlatform } from '@/hooks/use-platform';
 

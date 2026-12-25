@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useTranslation } from 'react-i18next';
-import { Download, LogIn, Plus, RefreshCw, Server, Trash2 } from 'lucide-react';
+import { Download, LogIn, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -81,7 +81,15 @@ function SeriesLayoutFields({
   );
 }
 
-export default function JellyfinServersSection() {
+export default function JellyfinServersSection({
+  adding,
+  onAddClose,
+  onCount,
+}: {
+  adding: boolean;
+  onAddClose: () => void;
+  onCount: (count: number) => void;
+}) {
   const { t } = useTranslation();
   const [servers, setServers] = React.useState<ServerState[] | null>(null);
   const [dialog, setDialog] = React.useState<{ open: boolean; url?: string }>({
@@ -132,9 +140,19 @@ export default function JellyfinServersSection() {
     refresh().catch((e) => ToasterHandler(String(e), 'error'));
   }, [refresh]);
 
+  const count = servers?.length;
+  React.useEffect(() => {
+    if (count !== undefined) onCount(count);
+  }, [count, onCount]);
+
+  const closeDialog = React.useCallback(() => {
+    setDialog({ open: false });
+    onAddClose();
+  }, [onAddClose]);
+
   const onSignedIn = React.useCallback(
     async (added: JellyfinAPI.JellyfinServerInfo) => {
-      setDialog({ open: false });
+      closeDialog();
       invalidateJellyfinCache();
       await refresh();
       ToasterHandler(
@@ -142,7 +160,7 @@ export default function JellyfinServersSection() {
         'success'
       );
     },
-    [refresh, t]
+    [closeDialog, refresh, t]
   );
 
   async function remove(server: JellyfinAPI.JellyfinServerInfo) {
@@ -200,34 +218,14 @@ export default function JellyfinServersSection() {
   }
 
   return (
-    <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="text-xl font-semibold tracking-tight">
-            {t('jellyfin_servers')}
-          </h3>
-          <p className="text-sm text-muted-foreground">
-            {t('jellyfin_servers_desc')}
-          </p>
-        </div>
-        <Button onClick={() => setDialog({ open: true })}>
-          <Plus className="h-4 w-4 mr-2" />
-          {t('jellyfin_add_server')}
-        </Button>
-      </div>
-
-      {servers && servers.length === 0 && (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-10">
-            <Server className="h-10 w-10 text-muted-foreground mb-3" />
-            <p className="text-muted-foreground text-center">
-              {t('jellyfin_no_servers_desc')}
-            </p>
-          </CardContent>
-        </Card>
+    <section className="space-y-4 empty:hidden">
+      {!!servers?.length && (
+        <h3 className="text-xl font-semibold tracking-tight">
+          {t('jellyfin_servers')}
+        </h3>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-2 2xl:grid-cols-3">
+      <div className="grid gap-4 empty:hidden xl:grid-cols-2 2xl:grid-cols-3">
         {(servers ?? []).map(({ server, libraries, expired, error }) => {
           const kept = offline.filter((b) => b.server_id === server.id);
           return (
@@ -392,9 +390,9 @@ export default function JellyfinServersSection() {
       </div>
 
       <JellyfinServerDialog
-        open={dialog.open}
+        open={dialog.open || adding}
         prefillUrl={dialog.url}
-        onClose={() => setDialog({ open: false })}
+        onClose={closeDialog}
         onSignedIn={onSignedIn}
       />
     </section>

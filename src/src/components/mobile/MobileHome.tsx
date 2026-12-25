@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   ArrowDownAZ,
   ArrowUpAZ,
+  CheckSquare,
   FileUp,
   LibraryBig,
   Search,
@@ -35,8 +36,18 @@ import {
   type JellyfinNav,
 } from '@/API/jellyfinLibrary.ts';
 import type { DisplayBook, DisplaySeries } from '@/interfaces/IDisplayBook.ts';
+import { IS_WEB } from '@/lib/platform';
 import { cn } from '@/lib/utils.ts';
+import { buildLibraryIndex } from '@/components/collectionner/home/libraryIndex.ts';
+import SmartFilters from '@/components/collectionner/home/SmartFilters.tsx';
+import HomeShelves from '@/components/collectionner/home/HomeShelves.tsx';
+import { useArrangement } from '@/components/collectionner/home/homeLayout.ts';
+import type { HomePreset } from '@/components/collectionner/home/Home.tsx';
+import BulkBar from '@/components/collectionner/bulk/BulkBar.tsx';
+import { useSelection } from '@/components/collectionner/bulk/selection.ts';
 import MobileCard from './MobileCard.tsx';
+import { resumeBook, setReadingNow } from '@/lib/lastBook.ts';
+import { updateHomeWidget } from '@/lib/homeWidget.ts';
 import ContinueReadingRail from './ContinueReadingRail.tsx';
 import * as SyncAPI from '@/API/SyncAPI';
 import { DESKTOP_SOURCE_KEY, openDesktopBook } from '@/API/desktopStreaming';
@@ -88,6 +99,9 @@ interface MobileHomeProps {
   onOpenJellyfin: (nav: JellyfinNav) => void;
   onOpenLibraries: () => void;
   onImport: () => void;
+  onOpenShelf: (id: string) => void;
+  onChanged: () => void;
+  preset?: HomePreset | null;
   CosmicComicsTemp: string;
   refreshKey?: number;
 }
@@ -98,6 +112,9 @@ export default function MobileHome({
   onOpenJellyfin,
   onOpenLibraries,
   onImport,
+  onOpenShelf,
+  onChanged,
+  preset,
   CosmicComicsTemp,
   refreshKey,
 }: MobileHomeProps) {
@@ -114,8 +131,26 @@ export default function MobileHome({
     loadingMore,
     loadMore,
   } = useLibraryData(CosmicComicsTemp, refreshKey);
-  const [filter, setFilter] =
-    React.useState<SearchFilterState>(defaultFilterState);
+  const [filter, setFilter] = React.useState<SearchFilterState>(
+    preset?.filter ?? defaultFilterState
+  );
+  const [shown, setShown] = React.useState(preset?.nonce);
+  if (preset && preset.nonce !== shown) {
+    setShown(preset.nonce);
+    setFilter(preset.filter);
+  }
+  React.useEffect(() => {
+    if (isLoading) return;
+    setReadingNow(reading);
+    updateHomeWidget(reading, t);
+  }, [isLoading, reading, t]);
+  const [picking, setPicking] = React.useState(false);
+  const selection = useSelection(picking);
+  const { layout } = useArrangement();
+  const library = React.useMemo(
+    () => ({ books, series, reading }),
+    [books, series, reading]
+  );
   const [shelf, setShelf] = React.useState<Shelf>('series');
   const [filterOpen, setFilterOpen] = React.useState(false);
   const [peers, setPeers] = React.useState<SyncAPI.SyncPeer[]>([]);
@@ -182,13 +217,17 @@ export default function MobileHome({
     document.body.style.background = 'var(--theme-gradient, var(--background))';
   }, []);
 
+  const index = React.useMemo(
+    () => buildLibraryIndex(books, series),
+    [books, series]
+  );
   const shownSeries = React.useMemo(
-    () => applySearchFilterSort(series, filter),
-    [series, filter]
+    () => applySearchFilterSort(series, filter, index),
+    [series, filter, index]
   );
   const shownBooks = React.useMemo(
-    () => applySearchFilterSort(books, filter),
-    [books, filter]
+    () => applySearchFilterSort(books, filter, index),
+    [books, filter, index]
   );
 
   const filtering = filter.query !== '' || activeFilterCount(filter) > 0;
@@ -222,8 +261,7 @@ export default function MobileHome({
       onOpenJellyfin(navFor(ref, book.title));
       return;
     }
-    localStorage.setItem('currentBook', book.path);
-    window.location.href = '/viewer';
+    resumeBook(book);
   };
 
   const empty = !isLoading && books.length === 0 && series.length === 0;
@@ -491,6 +529,8 @@ export default function MobileHome({
         </button>
       </div>
 
+      <SmartFilters state={filter} onChange={setFilter} />
+
       {expiredServers.length > 0 && (
         <button
           type="button"
@@ -520,47 +560,76 @@ export default function MobileHome({
           <p className="text-muted-foreground">
             {t('no-libraries-configured-yet')}
           </p>
-          <Button onClick={onImport} className="rounded-full px-6">
-            <FileUp className="size-4" />
-            {t('open_file')}
-          </Button>
+          {!IS_WEB && (
+            <Button onClick={onImport} className="rounded-full px-6">
+              <FileUp className="size-4" />
+              {t('open_file')}
+            </Button>
+          )}
         </div>
       )}
 
       {!isLoading && !empty && (
         <>
-          {!filtering && (
-            <ContinueReadingRail
-              books={reading}
-              onOpen={openBook}
-              onResume={resume}
-            />
+          {!filtering && !picking && (
+            <>
+              {layout.shelves.some((s) => s.kind === 'reading') && (
+                <ContinueReadingRail
+                  books={reading}
+                  onOpen={openBook}
+                  onResume={resume}
+                />
+              )}
+              <HomeShelves
+                library={library}
+                index={index}
+                onOpen={openItem}
+                onOpenShelf={onOpenShelf}
+                except="reading"
+              />
+            </>
           )}
 
-          <div
-            role="tablist"
-            className="flex gap-1 rounded-full bg-muted/70 p-1"
-          >
-            {shelves.map(({ id, label, count }) => (
-              <button
-                key={id}
-                role="tab"
-                type="button"
-                aria-selected={activeShelf === id}
-                onClick={() => setShelf(id)}
-                className={cn(
-                  'flex-1 rounded-full px-3 py-2 text-sm font-medium capitalize transition-colors',
-                  activeShelf === id
-                    ? 'bg-background text-foreground shadow'
-                    : 'text-muted-foreground'
-                )}
-              >
-                {label}
-                <span className="ml-1.5 text-xs opacity-60">
-                  {count.toLocaleString()}
-                </span>
-              </button>
-            ))}
+          <div className="flex items-center gap-2">
+            <div
+              role="tablist"
+              className="flex flex-1 gap-1 rounded-full bg-muted/70 p-1"
+            >
+              {shelves.map(({ id, label, count }) => (
+                <button
+                  key={id}
+                  role="tab"
+                  type="button"
+                  aria-selected={activeShelf === id}
+                  onClick={() => setShelf(id)}
+                  className={cn(
+                    'flex-1 rounded-full px-3 py-2 text-sm font-medium capitalize transition-colors',
+                    activeShelf === id
+                      ? 'bg-background text-foreground shadow'
+                      : 'text-muted-foreground'
+                  )}
+                >
+                  {label}
+                  <span className="ml-1.5 text-xs opacity-60">
+                    {count.toLocaleString()}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              aria-pressed={picking}
+              aria-label={t('bulk_select')}
+              onClick={() => setPicking(!picking)}
+              className={cn(
+                'flex size-11 shrink-0 items-center justify-center rounded-full border border-border/70',
+                picking
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-muted/60'
+              )}
+            >
+              <CheckSquare className="size-[18px]" />
+            </button>
           </div>
 
           {items.length === 0 ? (
@@ -571,6 +640,7 @@ export default function MobileHome({
             <VirtualizedCardGrid
               key={activeShelf}
               items={items}
+              selection={selection}
               handleOpenDetails={() => {}}
               rowEstimate={250}
               renderItem={(item) => (
@@ -601,6 +671,18 @@ export default function MobileHome({
               </Button>
             </div>
           )}
+        </>
+      )}
+
+      {selection && (
+        <>
+          <div className="h-24" />
+          <BulkBar
+            selection={selection}
+            shown={items}
+            onDone={() => setPicking(false)}
+            onChanged={onChanged}
+          />
         </>
       )}
 
@@ -659,6 +741,7 @@ export default function MobileHome({
               state={filter}
               onChange={setFilter}
               jellyfinSources={jellyfin?.sources}
+              genres={index.genres}
             />
           </div>
           <DrawerFooter className="flex-row gap-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]">

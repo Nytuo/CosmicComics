@@ -1,6 +1,8 @@
 //! Tauri side of device sync: the HTTP endpoint other devices talk to, mDNS
 //! announcement and discovery, and the commands behind the sync dialog.
-//! Everything runs only while the dialog is open (`sync_start` / `sync_stop`).
+//! Devices can be paired only while the dialog is open (`sync_start` /
+//! `sync_stop`). Paired ones then keep each other up to date by themselves, so
+//! that a book left on one opens at the same place on the other.
 
 use crate::commands::state::AppState;
 use crate::repositories::surreal_repo::SurrealRepo;
@@ -16,6 +18,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+use cosmic_core::services::panel_service::{self, Panel};
 use futures::StreamExt;
 use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
 use once_cell::sync::Lazy;
@@ -30,11 +33,19 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::AsyncReadExt;
 use tokio::io::AsyncWriteExt;
-use tokio::sync::{oneshot, Mutex};
+use tokio::sync::{oneshot, Mutex, Notify};
 use tracing::{info, warn};
 
 const MAX_PAIR_FAILURES_PER_PIN: u32 = 5;
 const MAX_PAIR_FAILURES: u32 = 20;
+const USUAL_PORT: u16 = 47615;
+/// How long the reader has to rest on a page before the others are told.
+const QUIET: Duration = Duration::from_secs(6);
+/// How often to look for changes nobody told about.
+const ROUND: Duration = Duration::from_secs(10 * 60);
+
+/// Rung when there may be something to exchange.
+static BELL: Notify = Notify::const_new();
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DeviceInfo {
@@ -112,6 +123,8 @@ struct ServerCtx {
     pin: std::sync::Mutex<String>,
     pending: std::sync::Mutex<HashMap<String, (DeviceInfo, Key)>>,
     failures: std::sync::Mutex<(u32, u32)>,
+    /// Whether new devices are welcome.
+    pairing: AtomicBool,
 }
 
 struct Runtime {
@@ -252,6 +265,9 @@ fn record_failure(ctx: &ServerCtx) {
 }
 
 async fn pair_start(AxState(ctx): AxState<Arc<ServerCtx>>, Json(req): Json<PairStart>) -> Response {
+    if !ctx.pairing.load(Ordering::SeqCst) {
+        return status(StatusCode::FORBIDDEN, "Open the sync window on the other device first.");
+    }
     if ctx.failures.lock().unwrap().1 >= MAX_PAIR_FAILURES {
         return status(StatusCode::TOO_MANY_REQUESTS, "pairing locked");
     }
@@ -291,6 +307,9 @@ async fn pair_confirm(
     AxState(ctx): AxState<Arc<ServerCtx>>,
     Json(req): Json<PairProof>,
 ) -> Response {
+    if !ctx.pairing.load(Ordering::SeqCst) {
+        return status(StatusCode::FORBIDDEN, "Open the sync window on the other device first.");
+    }
     let Some((info, key)) = ctx.pending.lock().unwrap().remove(&req.id) else {
         return status(StatusCode::BAD_REQUEST, "no pairing in progress");
     };
@@ -377,6 +396,9 @@ async fn push_handler(
         );
     }
     MANIFESTS.lock().await.insert(peer.id.clone(), manifest);
+    if report.books_updated > 0 {
+        (ctx.hooks.emit)("library-changed", serde_json::Value::Null);
+    }
     (ctx.hooks.emit)(
         "sync-merged",
         serde_json::json!({ "peer": peer.name, "report": report }),
@@ -471,6 +493,7 @@ fn router(ctx: Arc<ServerCtx>) -> Router {
         )
         .route(&format!("{API_PREFIX}/browse/books"), get(stream_books_handler))
         .route(&format!("{API_PREFIX}/browse/page/{{id}}/{{page}}"), get(stream_page_handler))
+        .route(&format!("{API_PREFIX}/browse/panels/{{id}}/{{page}}"), get(stream_panels_handler))
         .route(&format!("{API_PREFIX}/browse/progress/{{id}}"), post(stream_progress_handler))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(ctx)
@@ -482,12 +505,13 @@ async fn stream_progress_handler(
     if !streaming_enabled() { return status(StatusCode::NOT_FOUND, "streaming is off"); }
     let purpose = format!("browse/progress/{id}");
     let (_, key) = match peer_key(&ctx, &headers, &purpose) { Ok(v) => v, Err(r) => return r };
-    let Ok(page) = sync::open_json::<i64>(&key, &body, &purpose) else { return status(StatusCode::BAD_REQUEST, "invalid progress") };
+    let Ok(position) = sync::open_json::<Position>(&key, &body, &purpose) else { return status(StatusCode::BAD_REQUEST, "invalid progress") };
+    let (page, panel) = match position { Position::Page(page) => (page, None), Position::Panel(page, panel) => (page, Some(panel)) };
     let Ok(repo) = (ctx.hooks.repo)().await else { return status(StatusCode::SERVICE_UNAVAILABLE, "database unavailable") };
     let Ok(Some(book)) = repo.get_book_by_id(&id).await else { return status(StatusCode::NOT_FOUND, "book unavailable") };
     let count = if book.page_count > 0 { book.page_count } else { crate::services::archive_service::get_pages_count_from_path(&book.path).await.unwrap_or(0) };
     if page < 0 || page >= count { return status(StatusCode::BAD_REQUEST, "page out of range"); }
-    match repo.update_reading_progress(&id, page).await {
+    match repo.update_reading_progress(&id, page, panel).await {
         Ok(_) => sync::seal(&key, b"ok", &purpose).into_response(),
         Err(_) => status(StatusCode::INTERNAL_SERVER_ERROR, "cannot save progress"),
     }
@@ -514,7 +538,7 @@ async fn stream_books_handler(
         };
         let series_id = book.series_id.as_deref().map(sync::record_key);
         let series_title = series_id.as_ref().and_then(|id| series.get(id));
-        if count > 0 { entries.push(serde_json::json!({"id": id, "title": book.title, "page_count": count, "series_id": series_id, "series_title": series_title, "last_page": book.last_page})); }
+        if count > 0 { entries.push(serde_json::json!({"id": id, "title": book.title, "page_count": count, "series_id": series_id, "series_title": series_title, "last_page": book.last_page, "last_panel": book.last_panel})); }
     }
     sync::seal(&key, &serde_json::to_vec(&entries).unwrap_or_default(), path).into_response()
 }
@@ -536,6 +560,22 @@ async fn stream_page_handler(
     }
 }
 
+async fn stream_panels_handler(
+    AxState(ctx): AxState<Arc<ServerCtx>>,
+    AxPath((id, page)): AxPath<(String, usize)>,
+    headers: HeaderMap,
+) -> Response {
+    if !streaming_enabled() { return status(StatusCode::NOT_FOUND, "streaming is off"); }
+    let path = format!("browse/panels/{id}/{page}");
+    let (_, key) = match peer_key(&ctx, &headers, &path) { Ok(v) => v, Err(r) => return r };
+    let Ok(repo) = (ctx.hooks.repo)().await else { return status(StatusCode::SERVICE_UNAVAILABLE, "database unavailable") };
+    let Ok(Some(book)) = repo.get_book_by_id(&id).await else { return status(StatusCode::NOT_FOUND, "book unavailable") };
+    match super::viewer::panels_of(&ctx.base_path, &book.path, page).await {
+        Ok(panels) => sync::seal(&key, &serde_json::to_vec(&panels).unwrap_or_default(), &path).into_response(),
+        Err(_) => status(StatusCode::NOT_FOUND, "page unavailable"),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StreamBook {
     pub id: String,
@@ -544,6 +584,16 @@ pub struct StreamBook {
     pub series_id: Option<String>,
     pub series_title: Option<String>,
     pub last_page: i64,
+    #[serde(default)]
+    pub last_panel: Option<i64>,
+}
+
+/// Where a reader is. Older versions only send the page.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+enum Position {
+    Page(i64),
+    Panel(i64, i64),
 }
 
 #[tauri::command]
@@ -580,14 +630,30 @@ pub async fn streaming_remote_page(
     Ok(format!("data:{mime};base64,{}", B64.encode(plain)))
 }
 
+/// Panels of a page of another device's book.
 #[tauri::command]
-pub async fn streaming_remote_progress(state: State<'_, AppState>, peer_id: String, book_id: String, page: i64) -> Result<(), String> {
+pub async fn streaming_remote_panels(
+    state: State<'_, AppState>, peer_id: String, book_id: String, page: usize, rtl: bool,
+) -> Result<Vec<Panel>, String> {
+    let base = base_path(&state).await;
+    let me = this_device(&base)?;
+    let (_, key) = paired(&base, &peer_id)?;
+    let address = reach(&peer_id, None, &base).await?;
+    let purpose = format!("browse/panels/{book_id}/{page}");
+    let bytes = send_checked(authed(http().get(url(&address, &format!("/browse/panels/{book_id}/{page}"))), &me.id, &key, &purpose))
+        .await?.bytes().await.map_err(|e| e.to_string())?;
+    let found: Vec<Panel> = sync::open_json(&key, &bytes, &purpose)?;
+    Ok(panel_service::in_order(&found, rtl))
+}
+
+#[tauri::command]
+pub async fn streaming_remote_progress(state: State<'_, AppState>, peer_id: String, book_id: String, page: i64, panel: Option<i64>) -> Result<(), String> {
     let base = base_path(&state).await;
     let me = this_device(&base)?;
     let (_, key) = paired(&base, &peer_id)?;
     let address = reach(&peer_id, None, &base).await?;
     let purpose = format!("browse/progress/{book_id}");
-    let body = sync::seal_json(&key, &page, &purpose)?;
+    let body = sync::seal_json(&key, &panel.map_or(Position::Page(page), |panel| Position::Panel(page, panel)), &purpose)?;
     let response = send_checked(authed(http().post(url(&address, &format!("/browse/progress/{book_id}"))), &me.id, &key, &purpose).body(body)).await?
         .bytes().await.map_err(|e| e.to_string())?;
     sync::open(&key, &response, &purpose)?;
@@ -654,7 +720,10 @@ fn browse(daemon: &ServiceDaemon, own_id: String, app: AppHandle, running: Arc<A
                         fullname: Some(service.fullname.clone()),
                         addresses,
                     };
-                    DISCOVERED.lock().unwrap().insert(id, found);
+                    let known = DISCOVERED.lock().unwrap().insert(id, found);
+                    if known.is_none() {
+                        BELL.notify_one();
+                    }
                     emit_peers(&app);
                 }
                 ServiceEvent::ServiceRemoved(_, fullname) => {
@@ -797,11 +866,15 @@ async fn current_status(rt: &Runtime) -> SyncStatus {
     }
 }
 
-/// Starts the HTTP endpoint on a free port.
+/// Starts the HTTP endpoint.
 async fn serve(ctx: Arc<ServerCtx>) -> Result<(u16, oneshot::Sender<()>), String> {
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0))
-        .await
-        .map_err(|e| format!("Cannot open the sync port: {e}"))?;
+    // Usually the same port: devices that cannot be discovered are looked for
+    // where they were last seen.
+    let listener = match tokio::net::TcpListener::bind(("0.0.0.0", USUAL_PORT)).await {
+        Ok(listener) => Ok(listener),
+        Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", 0)).await,
+    };
+    let listener = listener.map_err(|e| format!("Cannot open the sync port: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (tx, rx) = oneshot::channel::<()>();
     let service = router(ctx);
@@ -826,18 +899,35 @@ fn server_ctx(hooks: Hooks, base: String, device: DeviceInfo) -> Arc<ServerCtx> 
         pin: std::sync::Mutex::new(new_pin()),
         pending: std::sync::Mutex::new(HashMap::new()),
         failures: std::sync::Mutex::new((0, 0)),
+        pairing: AtomicBool::new(true),
     })
 }
 
+/// Opens the sync window: other devices can now be paired.
 #[tauri::command]
-pub async fn sync_start(state: State<'_, AppState>, app: AppHandle) -> Result<SyncStatus, String> {
+pub async fn sync_start(app: AppHandle) -> Result<SyncStatus, String> {
+    let status = start(&app).await?;
+    if let Some(rt) = RUNTIME.lock().await.as_ref() {
+        rt.ctx.pairing.store(true, Ordering::SeqCst);
+    }
+    Ok(status)
+}
+
+/// Whether other devices can be paired now.
+pub async fn pairing_open() -> bool {
+    let runtime = RUNTIME.lock().await;
+    runtime.as_ref().is_some_and(|rt| rt.ctx.pairing.load(Ordering::SeqCst))
+}
+
+async fn start(app: &AppHandle) -> Result<SyncStatus, String> {
     let mut runtime = RUNTIME.lock().await;
     if let Some(rt) = runtime.as_ref() {
         return Ok(current_status(rt).await);
     }
-    let base = base_path(&state).await;
+    let base = base_path(&app.state::<AppState>()).await;
     let device = this_device(&base)?;
-    let ctx = server_ctx(Hooks::for_app(&app), base, device.clone());
+    let ctx = server_ctx(Hooks::for_app(app), base, device.clone());
+    ctx.pairing.store(false, Ordering::SeqCst);
     let (port, shutdown) = serve(ctx.clone()).await?;
 
     let browsing = Arc::new(AtomicBool::new(true));
@@ -884,6 +974,17 @@ pub async fn sync_start(state: State<'_, AppState>, app: AppHandle) -> Result<Sy
 #[tauri::command]
 pub async fn sync_stop() -> Result<(), String> {
     if streaming_enabled() { return Ok(()); }
+    if let Some(rt) = RUNTIME.lock().await.as_ref() {
+        rt.ctx.pairing.store(false, Ordering::SeqCst);
+        if SyncStore::new(&rt.ctx.base_path).keeps_in_step() {
+            return Ok(());
+        }
+    }
+    halt().await;
+    Ok(())
+}
+
+async fn halt() {
     if let Some(mut rt) = RUNTIME.lock().await.take() {
         rt.browsing.store(false, Ordering::Relaxed);
         if let Some(daemon) = rt.mdns.take() {
@@ -898,7 +999,58 @@ pub async fn sync_stop() -> Result<(), String> {
         DISCOVERED.lock().unwrap().clear();
         info!("[sync] stopped");
     }
-    Ok(())
+}
+
+/// To call when the reader's place in a local book changed.
+pub fn changed() {
+    BELL.notify_one();
+}
+
+/// Exchanges changes with the paired devices for as long as the app runs.
+pub async fn keep_in_step(app: AppHandle) {
+    loop {
+        let base = base_path(&app.state::<AppState>()).await;
+        let store = SyncStore::new(&base);
+        if store.keeps_in_step() {
+            if let Err(e) = start(&app).await {
+                warn!("[sync] {e}");
+            }
+            for peer in store.peers() {
+                match sync_with(&app, &peer.id).await {
+                    Ok(result) if result.pulled.books_updated > 0 => {
+                        let _ = app.emit("library-changed", ());
+                    }
+                    Ok(_) => {}
+                    // Most often it is just off.
+                    Err(e) => tracing::debug!("[sync] '{}' was not reached: {e}", peer.name),
+                }
+            }
+        }
+        let _ = tokio::time::timeout(ROUND, BELL.notified()).await;
+        // Pages follow each other: wait for a pause, but not forever.
+        for _ in 0..10 {
+            if tokio::time::timeout(QUIET, BELL.notified()).await.is_err() {
+                break;
+            }
+        }
+    }
+}
+
+/// Looks for changes now, for instance when the app comes back on screen.
+#[tauri::command]
+pub async fn sync_now() {
+    BELL.notify_one();
+}
+
+/// Whether paired devices keep in step by themselves; `enabled` changes it.
+#[tauri::command]
+pub async fn sync_auto(state: State<'_, AppState>, enabled: Option<bool>) -> Result<bool, String> {
+    let store = SyncStore::new(&base_path(&state).await);
+    if let Some(enabled) = enabled {
+        store.set_auto(enabled)?;
+        BELL.notify_one();
+    }
+    Ok(store.auto())
 }
 
 #[tauri::command]
@@ -919,8 +1071,12 @@ pub async fn sync_set_device_name(
     SyncStore::new(&base).set_device_name(&name)?;
     let restart = RUNTIME.lock().await.is_some();
     if restart {
-        sync_stop().await?;
-        sync_start(state, app).await?;
+        let pairing = pairing_open().await;
+        halt().await;
+        start(&app).await?;
+        if pairing {
+            sync_start(app).await?;
+        }
     }
     Ok(())
 }
@@ -1156,15 +1312,16 @@ async fn sync_at(
 }
 
 #[tauri::command]
-pub async fn sync_run(
-    state: State<'_, AppState>,
-    app: AppHandle,
-    peer_id: String,
-) -> Result<SyncResult, String> {
+pub async fn sync_run(app: AppHandle, peer_id: String) -> Result<SyncResult, String> {
+    sync_with(&app, &peer_id).await
+}
+
+async fn sync_with(app: &AppHandle, peer_id: &str) -> Result<SyncResult, String> {
+    let state = app.state::<AppState>();
     let base = base_path(&state).await;
-    let (peer, _) = paired(&base, &peer_id)?;
+    let (peer, _) = paired(&base, peer_id)?;
     let address = reach(&peer.id, None, &base).await?;
-    let repo = repo_of(&app).await?;
+    let repo = repo_of(app).await?;
     let (result, remote) = sync_at(&base, &repo, &peer.id, &address).await?;
     if result.pulled.credentials_added > 0 {
         let _ = crate::commands::settings::load_credentials_into_state(&state).await;
@@ -1176,7 +1333,7 @@ pub async fn sync_run(
         );
     }
     MANIFESTS.lock().await.insert(peer.id.clone(), remote);
-    emit_peers(&app);
+    emit_peers(app);
     Ok(result)
 }
 

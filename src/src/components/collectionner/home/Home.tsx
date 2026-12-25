@@ -1,3 +1,5 @@
+import { canEdit } from '@/lib/backend';
+import { IS_WEB } from '@/lib/platform';
 import VirtualizedCardGrid from '@/components/collectionner/card/VirtualizedCardGrid.tsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +10,7 @@ import {
   TabsTrigger,
 } from '@/components/ui/tabs.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import { Plus } from 'lucide-react';
+import { CheckSquare, Plus } from 'lucide-react';
 import { Spinner } from '@/components/ui/spinner.tsx';
 import {
   jellyfinRef,
@@ -21,6 +23,18 @@ import SearchFilterBar, {
   defaultFilterState,
   type SearchFilterState,
 } from '@/components/collectionner/home/SearchFilterBar.tsx';
+import { buildLibraryIndex } from './libraryIndex.ts';
+import SmartFilters from './SmartFilters.tsx';
+import HomeShelves from './HomeShelves.tsx';
+import { useArrangement } from './homeLayout.ts';
+import BulkBar from '../bulk/BulkBar.tsx';
+import { useSelection } from '../bulk/selection.ts';
+
+/** A saved filter to show at once. The number makes it new each time. */
+export interface HomePreset {
+  filter: SearchFilterState;
+  nonce: number;
+}
 
 function Home({
   handleOpenDetails,
@@ -30,6 +44,9 @@ function Home({
   refreshKey,
   onOpenJellyfin,
   onOpenLibraries,
+  onOpenShelf,
+  onChanged,
+  preset,
 }: {
   handleOpenDetails: any;
   handleOpenSeries: any;
@@ -38,6 +55,9 @@ function Home({
   refreshKey?: number;
   onOpenJellyfin: (nav: JellyfinNav) => void;
   onOpenLibraries: () => void;
+  onOpenShelf: (id: string) => void;
+  onChanged: () => void;
+  preset?: HomePreset | null;
 }) {
   const { t } = useTranslation();
   const {
@@ -54,26 +74,51 @@ function Home({
     loadMore,
   } = useLibraryData(CosmicComicsTemp, refreshKey);
   const formatCount = (n: number) => n.toLocaleString();
-  const [filterState, setFilterState] =
-    useState<SearchFilterState>(defaultFilterState);
-  const [activeTab, setActiveTab] = useState('reading');
+  const [filterState, setFilterState] = useState<SearchFilterState>(
+    preset?.filter ?? defaultFilterState
+  );
+  const [activeTab, setActiveTab] = useState(preset ? 'all' : 'reading');
+  const [shown, setShown] = useState(preset?.nonce);
+  if (preset && preset.nonce !== shown) {
+    setShown(preset.nonce);
+    setFilterState(preset.filter);
+    setActiveTab('all');
+  }
+  const [picking, setPicking] = useState(false);
+  const selection = useSelection(picking);
+  const { layout } = useArrangement();
+  // On its own, what one is reading takes the whole page.
+  const plain =
+    layout.shelves.length === 1 && layout.shelves[0].kind === 'reading';
   const [activeAllSubTab, setActiveAllSubTab] = useState('series');
 
-  const filteredBooks = useMemo(
-    () => applySearchFilterSort(mergedBooks, filterState),
-    [mergedBooks, filterState]
-  );
-  const filteredSeries = useMemo(
-    () => applySearchFilterSort(mergedSeries, filterState),
-    [mergedSeries, filterState]
+  const index = useMemo(
+    () => buildLibraryIndex(mergedBooks, mergedSeries),
+    [mergedBooks, mergedSeries]
   );
   const filteredReadingBooks = useMemo(
-    () => applySearchFilterSort(mergedReading, filterState),
-    [mergedReading, filterState]
+    () => applySearchFilterSort(mergedReading, filterState, index),
+    [mergedReading, filterState, index]
+  );
+  const library = useMemo(
+    () => ({
+      books: mergedBooks,
+      series: mergedSeries,
+      reading: filteredReadingBooks,
+    }),
+    [mergedBooks, mergedSeries, filteredReadingBooks]
+  );
+  const filteredBooks = useMemo(
+    () => applySearchFilterSort(mergedBooks, filterState, index),
+    [mergedBooks, filterState, index]
+  );
+  const filteredSeries = useMemo(
+    () => applySearchFilterSort(mergedSeries, filterState, index),
+    [mergedSeries, filterState, index]
   );
   const filteredDownloadBooks = useMemo(
-    () => applySearchFilterSort(downloadBooks, filterState),
-    [downloadBooks, filterState]
+    () => applySearchFilterSort(downloadBooks, filterState, index),
+    [downloadBooks, filterState, index]
   );
 
   const activeCounts = useMemo(() => {
@@ -129,17 +174,31 @@ function Home({
           <TabsList>
             <TabsTrigger value="reading">{t('continue_reading')}</TabsTrigger>
             <TabsTrigger value="all">{t('ALL')}</TabsTrigger>
-            <TabsTrigger value="downloads">{t('download')}</TabsTrigger>
+            {!IS_WEB && (
+              <TabsTrigger value="downloads">{t('download')}</TabsTrigger>
+            )}
           </TabsList>
-          <Button size="sm" variant="outline" onClick={onOpenAPISelector}>
-            <Plus className="h-4 w-4 sm:mr-1" />
-            <span className="hidden sm:inline">
-              {t('add_a_new_manual_book')}
-            </span>
-            <span className="sr-only sm:hidden">
-              {t('add_a_new_manual_book')}
-            </span>
+          <span className="ml-auto" />
+          <Button
+            size="sm"
+            variant={picking ? 'secondary' : 'outline'}
+            aria-pressed={picking}
+            onClick={() => setPicking(!picking)}
+          >
+            <CheckSquare className="h-4 w-4 sm:mr-1" />
+            <span className="max-sm:sr-only">{t('bulk_select')}</span>
           </Button>
+          {canEdit(null) && (
+            <Button size="sm" variant="outline" onClick={onOpenAPISelector}>
+              <Plus className="h-4 w-4 sm:mr-1" />
+              <span className="hidden sm:inline">
+                {t('add_a_new_manual_book')}
+              </span>
+              <span className="sr-only sm:hidden">
+                {t('add_a_new_manual_book')}
+              </span>
+            </Button>
+          )}
         </div>
 
         <SearchFilterBar
@@ -148,7 +207,9 @@ function Home({
           totalCount={activeCounts.total}
           filteredCount={activeCounts.filtered}
           jellyfinSources={jellyfin?.sources}
+          genres={index.genres}
         />
+        <SmartFilters state={filterState} onChange={setFilterState} />
 
         {expiredServers.length > 0 && (
           <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">
@@ -194,6 +255,7 @@ function Home({
                   ) : (
                     <VirtualizedCardGrid
                       items={filteredSeries}
+                      selection={selection}
                       handleOpenDetails={openSeries}
                     />
                   )}
@@ -207,6 +269,7 @@ function Home({
                   ) : (
                     <VirtualizedCardGrid
                       items={filteredBooks}
+                      selection={selection}
                       handleOpenDetails={openBook}
                     />
                   )}
@@ -241,6 +304,17 @@ function Home({
               <div className="flex justify-center py-16">
                 <Spinner className="size-8" />
               </div>
+            ) : !plain && !picking ? (
+              <HomeShelves
+                library={library}
+                index={index}
+                onOpen={(item) =>
+                  'page_count' in item
+                    ? openBook(true, item, item.provider_id)
+                    : openSeries(false, item)
+                }
+                onOpenShelf={onOpenShelf}
+              />
             ) : (
               <>
                 <h2 id="continueReading" className="text-xl font-semibold mb-3">
@@ -251,9 +325,17 @@ function Home({
                 ) : (
                   <VirtualizedCardGrid
                     items={filteredReadingBooks}
+                    selection={selection}
                     handleOpenDetails={openBook}
                   />
                 )}
+                <HomeShelves
+                  library={library}
+                  index={index}
+                  onOpen={() => {}}
+                  onOpenShelf={onOpenShelf}
+                  except="reading"
+                />
               </>
             )}
           </div>
@@ -270,12 +352,32 @@ function Home({
             ) : (
               <VirtualizedCardGrid
                 items={filteredDownloadBooks}
+                selection={selection}
                 handleOpenDetails={handleOpenDetails}
               />
             )}
           </div>
         </TabsContent>
       </Tabs>
+      {selection && (
+        <>
+          <div className="h-32" />
+          <BulkBar
+            selection={selection}
+            shown={
+              activeTab === 'reading'
+                ? filteredReadingBooks
+                : activeTab === 'downloads'
+                  ? filteredDownloadBooks
+                  : activeAllSubTab === 'books'
+                    ? filteredBooks
+                    : filteredSeries
+            }
+            onDone={() => setPicking(false)}
+            onChanged={onChanged}
+          />
+        </>
+      )}
     </div>
   );
 }

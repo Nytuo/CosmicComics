@@ -15,12 +15,14 @@ export default function EndOfBookDialog({
   open,
   onOpenChange,
   title,
+  book,
   next,
   onReadAgain,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  book: DisplayBook | null;
   next: DisplayBook | null;
   onReadAgain: () => void;
 }) {
@@ -36,6 +38,7 @@ export default function EndOfBookDialog({
         <div className="flex justify-center py-2">
           <EndOfBookCard
             title={title}
+            book={book}
             next={next}
             onNext={() => next && openBookInReader(next)}
             onExit={() => {

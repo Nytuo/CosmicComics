@@ -1,0 +1,12 @@
+{
+  "name": "Cosmic Comics",
+  "plugins": [
+    {
+      "id": "mangadex",
+      "name": "MangaDex",
+      "description": "Manga translated by fans, in many languages.",
+      "version": "1.0.0",
+      "url": "https://raw.githubusercontent.com/Nytuo/CosmicComics/master/plugins/mangadex.js"
+    }
+  ]
+}

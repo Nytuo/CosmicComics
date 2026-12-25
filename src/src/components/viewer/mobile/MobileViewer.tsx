@@ -12,9 +12,11 @@ import { useJellyfinProgress } from '../hooks/useJellyfinProgress.ts';
 import { useReadingSession } from '../hooks/useReadingSession.ts';
 import { useBookContext, openBookInReader } from '../shared/useBookContext.ts';
 import { useBookmarks } from '../shared/useBookmarks.ts';
+import { useGuidedView } from '../shared/useGuidedView.ts';
 import { useProgressSaver } from '../shared/useProgressSaver.ts';
 import { useWakeLock } from '../shared/useWakeLock.ts';
 import { ReaderFilterOverlay } from '../shared/ReaderFilterOverlay.tsx';
+import PageTextView from '../shared/PageTextView.tsx';
 import EndOfBookCard from '../shared/EndOfBookCard.tsx';
 import {
   loadSeriesMemory,
@@ -24,6 +26,7 @@ import {
 } from '../shared/readerPrefs.ts';
 import { buildGroups, groupOf } from './spreads.ts';
 import PagedStage, { type PagedStageHandle } from './PagedStage.tsx';
+import { editsOf } from '../shared/usePageImage.ts';
 import VerticalStage, { type VerticalStageHandle } from './VerticalStage.tsx';
 import MobileViewerChrome from './MobileViewerChrome.tsx';
 import MobilePagesDrawer from './MobilePagesDrawer.tsx';
@@ -33,7 +36,8 @@ import {
   readDesktopSession,
 } from '@/API/desktopStreaming';
 import { useDesktopPages } from './useDesktopPages';
-import { saveRemoteProgress } from '@/API/SyncAPI';
+import { isIncognito } from '@/lib/incognito.ts';
+import { readRemotePanels, saveRemoteProgress } from '@/API/SyncAPI';
 
 const BACKDROP: Record<Backdrop, string> = {
   black: '#000000',
@@ -90,7 +94,8 @@ export default function MobileViewer() {
 
   const rtl = prefs.readingMode === 'rtl';
   const isVertical = prefs.readingMode === 'vertical';
-  const spreadOn = prefs.spread && wide && !isVertical;
+  const guidedOn = prefs.guided && !isVertical;
+  const spreadOn = prefs.spread && wide && !isVertical && !guidedOn;
   // With two pages on screen, "read" means the *last* of them was reached.
   const groups = React.useMemo(
     () => buildGroups(total, spreadOn, prefs.coverAlone),
@@ -100,6 +105,26 @@ export default function MobileViewer() {
   const page = Math.min(index, lastIndex);
   const furthest = shown[shown.length - 1];
   const bookId = context.book?.id ?? null;
+  const loadPanels = React.useCallback(
+    (p: number) =>
+      desktopSession
+        ? readRemotePanels(
+            desktopSession.peerId,
+            desktopSession.book.id,
+            p,
+            rtl
+          )
+        : TauriAPI.getPanels(bookPath ?? '', p, rtl),
+    [desktopSession, bookPath, rtl]
+  );
+  const guide = useGuidedView(
+    guidedOn && source.status === 'ready',
+    index,
+    total,
+    loadPanels
+  );
+  const { show: showPanel } = guide;
+  const [textOpen, setTextOpen] = React.useState(false);
   const jellyfinSession = React.useMemo(
     () => JellyfinAPI.readJellyfinSession(),
     []
@@ -135,28 +160,44 @@ export default function MobileViewer() {
     const finishedBefore = context.book?.read && saved >= total - 1;
     const start =
       requested !== null ? parseInt(requested) : finishedBefore ? 0 : saved;
-    setIndex(Math.min(Math.max(0, Number.isNaN(start) ? 0 : start), total - 1));
+    const first = Math.min(
+      Math.max(0, Number.isNaN(start) ? 0 : start),
+      total - 1
+    );
+    setIndex(first);
     setStarted(true);
+    // Left on a panel, here or on another device: go on from it.
+    const place = desktopSession?.book ?? context.book?.reading_progress;
+    if (typeof place?.last_panel === 'number' && place.last_page === first) {
+      if (loadSeriesMemory(context.seriesId).guided === undefined) {
+        update({ guided: true });
+      }
+      showPanel(first, place.last_panel);
+    }
     if (context.book?.unread) {
-      TauriAPI.updateBookStatusOne('reading', context.book.id).catch(() => {});
+      TauriAPI.markWhileReading('reading', context.book.id).catch(() => {});
     }
   }, [
     started,
     source.status,
     context.loaded,
     context.book,
+    context.seriesId,
     total,
     desktopSession,
+    showPanel,
+    update,
   ]);
 
   React.useEffect(() => {
     if (!started || !desktopSession || furthest >= total) return;
+    if (isIncognito()) return;
     const { peerId, book } = desktopSession;
     const key = `desktop.progress.${peerId}.${book.id}`;
     localStorage.setItem(key, String(furthest));
     remoteSave.current = remoteSave.current
       .catch(() => {})
-      .then(() => saveRemoteProgress(peerId, book.id, furthest))
+      .then(() => saveRemoteProgress(peerId, book.id, furthest, guide.at))
       .then(() => {
         if (localStorage.getItem(key) === String(furthest))
           localStorage.removeItem(key);
@@ -164,9 +205,15 @@ export default function MobileViewer() {
       .catch((error) => {
         console.warn('Could not save desktop reading progress:', error);
       });
-  }, [started, desktopSession, furthest, total]);
+  }, [started, desktopSession, furthest, total, guide.at]);
 
-  useProgressSaver(started ? bookId : null, furthest, lastIndex);
+  useProgressSaver(
+    started ? bookId : null,
+    furthest,
+    lastIndex,
+    started && !desktopSession && !jellyfinSession ? bookPath : null,
+    guide.at
+  );
   useReadingSession(furthest, false, lastIndex);
   useJellyfinProgress(furthest, false, lastIndex);
   useWakeLock(prefs.keepAwake);
@@ -240,7 +287,7 @@ export default function MobileViewer() {
   // Hardware keyboards (iPad, Android tablets, desktop windows).
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (settingsOpen || pagesOpen) return;
+      if (settingsOpen || pagesOpen || textOpen) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest('input, textarea, [role="slider"]')) return;
       const physical =
@@ -266,7 +313,16 @@ export default function MobileViewer() {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [turn, goTo, lastIndex, rtl, isVertical, settingsOpen, pagesOpen]);
+  }, [
+    turn,
+    goTo,
+    lastIndex,
+    rtl,
+    isVertical,
+    settingsOpen,
+    pagesOpen,
+    textOpen,
+  ]);
 
   const exit = () => {
     clearDesktopSession();
@@ -284,6 +340,7 @@ export default function MobileViewer() {
   const endSlide = (
     <EndOfBookCard
       title={title}
+      book={context.book}
       next={context.next}
       onNext={() => context.next && openBookInReader(context.next)}
       onExit={exit}
@@ -352,6 +409,7 @@ export default function MobileViewer() {
               initialIndex={index}
               onIndexChange={setIndex}
               jump={jump}
+              edits={editsOf(prefs, false)}
               tapZones={prefs.tapZones}
               autoScroll={prefs.autoTurn}
               endSlide={endSlide}
@@ -367,7 +425,9 @@ export default function MobileViewer() {
               fit={prefs.fit}
               transition={prefs.transition}
               tapZones={prefs.tapZones}
-              cropBorders={prefs.cropBorders}
+              edits={editsOf(prefs, !guidedOn)}
+              focus={guide.focus}
+              step={guidedOn ? guide.step : undefined}
               spread={spreadOn}
               coverAlone={prefs.coverAlone}
               endSlide={endSlide}
@@ -385,6 +445,7 @@ export default function MobileViewer() {
           <div className="pointer-events-none absolute bottom-[max(0.5rem,env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 rounded-full bg-black/55 px-3 py-1 text-xs text-white/90 tabular-nums backdrop-blur">
             {shown.length > 1 ? `${shown[0] + 1}–${furthest + 1}` : page + 1} /{' '}
             {total}
+            {guide.at !== null && ` · ${guide.at + 1}/${guide.count}`}
           </div>
           <div
             className="pointer-events-none absolute bottom-0 left-0 z-10 h-0.5 bg-secondary"
@@ -418,10 +479,18 @@ export default function MobileViewer() {
         onToggleNight={() =>
           update({ warmth: prefs.warmth > 0 ? 0 : NIGHT_WARMTH })
         }
+        onOpenText={() => setTextOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onScrub={goTo}
       />
 
+      <PageTextView
+        open={textOpen}
+        onOpenChange={setTextOpen}
+        src={source.pages[page]}
+        page={page}
+        bookId={bookId}
+      />
       <MobilePagesDrawer
         open={pagesOpen}
         onOpenChange={setPagesOpen}

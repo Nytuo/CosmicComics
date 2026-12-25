@@ -8,6 +8,17 @@
 	<array>
 		<string>_cosmiccomics._tcp</string>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>fr.nytuo.cosmiccomics</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>cosmiccomics</string>
+			</array>
+		</dict>
+	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
 </dict>

@@ -98,6 +98,7 @@ lerna-debug.log*
 node_modules
 dist
 dist-ssr
+dist-web
 *.local
 
 # Editor directories and files
@@ -124,3 +125,5 @@ build-dir/
 .flatpak-builder/
 
 *.jks
+
+.claude/

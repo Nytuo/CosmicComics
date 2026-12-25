@@ -1,3 +1,5 @@
+import { rememberRead } from '@/lib/lastRead.ts';
+import { isIncognito } from '@/lib/incognito';
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
@@ -194,14 +196,18 @@ export const reportProgress = (
   page: number,
   pageCount: number
 ): Promise<void> =>
-  invoke('jellyfin_report_progress', { serverId, itemId, page, pageCount });
+  isIncognito()
+    ? Promise.resolve()
+    : invoke('jellyfin_report_progress', { serverId, itemId, page, pageCount });
 
 export const reportFraction = (
   serverId: string,
   itemId: string,
   fraction: number
 ): Promise<void> =>
-  invoke('jellyfin_report_fraction', { serverId, itemId, fraction });
+  isIncognito()
+    ? Promise.resolve()
+    : invoke('jellyfin_report_fraction', { serverId, itemId, fraction });
 
 export const prepareBook = (
   serverId: string,
@@ -318,6 +324,7 @@ export function openInViewer(
   book: JellyfinPreparedBook,
   session: Omit<JellyfinSession, 'path'>
 ): void {
+  rememberRead(`jf:${session.serverId}:${session.itemId}`);
   localStorage.setItem('currentBook', book.path);
   if (book.resume_page > 0) {
     localStorage.setItem('currentPage', String(book.resume_page));

@@ -1,11 +1,16 @@
 import ViewerDrawer from '@/components/viewer/ViewerDrawer.tsx';
 import { lazy, Suspense } from 'react';
 
-const EpubReader = lazy(() => import('@/components/viewer/EpubReader.tsx'));
+const EpubReader = lazy(
+  () => import('@/components/viewer/epub/EpubReader.tsx')
+);
 const MobileViewer = lazy(
   () => import('@/components/viewer/mobile/MobileViewer.tsx')
 );
 import { useEffect, useState } from 'react';
+import i18n from 'i18next';
+import { ToasterHandler } from '@/components/common/ToasterHandler.tsx';
+import { isIncognito } from '@/lib/incognito.ts';
 import * as TauriAPI from '@/API/TauriAPI';
 import { loadPlatform } from '@/hooks/use-platform.ts';
 import { useMobileLayout } from '@/hooks/use-mobile-layout.ts';
@@ -22,6 +27,7 @@ function Viewer() {
 
   useEffect(() => {
     document.title = 'Viewer';
+    if (isIncognito()) ToasterHandler(i18n.t('incognito_on'), 'info');
   }, []);
 
   useEffect(() => {

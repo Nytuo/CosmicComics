@@ -2,6 +2,7 @@ import {
   AlignHorizontalJustifyCenter,
   AlignVerticalJustifyCenter,
   BookMarked,
+  Languages,
   Maximize,
   Menu,
   Minimize,
@@ -20,6 +21,7 @@ import {
 } from '@/components/ui/tooltip';
 import { useTranslation } from 'react-i18next';
 import SubMenu from './SubMenu.tsx';
+import { isServerItem } from '@/lib/backend';
 import { usePlatform } from '@/hooks/use-platform.ts';
 
 interface ViewerHeaderProps {
@@ -31,6 +33,7 @@ interface ViewerHeaderProps {
   onFixHeight: () => void;
   onRecenter: () => void;
   onToggleFullscreen: () => void;
+  onOpenText: () => void;
   onOpenBookSettings: () => void;
   TBM: () => void;
   bookmarked: boolean;
@@ -54,6 +57,7 @@ export default function ViewerHeader({
   onFixHeight,
   onRecenter,
   onToggleFullscreen,
+  onOpenText,
   onOpenBookSettings,
   TBM,
   bookmarked,
@@ -68,13 +72,17 @@ export default function ViewerHeader({
   onToggleUpscale,
 }: ViewerHeaderProps) {
   const { t } = useTranslation();
-  const { mobile, ai } = usePlatform();
+  const { mobile, ai: localAi } = usePlatform();
+  const ai = localAi && !isServerItem(localStorage.getItem('currentBook'));
   const [showUpscalerModal, setShowUpscalerModal] = useState(false);
   const [internalUpscaleActive, setInternalUpscaleActive] = useState(() => {
     return localStorage.getItem('cosmic_ai_upscale') === 'true';
   });
 
-  const upscaleActive = controlledUpscaleActive !== undefined ? controlledUpscaleActive : internalUpscaleActive;
+  const upscaleActive =
+    controlledUpscaleActive !== undefined
+      ? controlledUpscaleActive
+      : internalUpscaleActive;
 
   async function handleToggleUpscale() {
     try {
@@ -114,69 +122,20 @@ export default function ViewerHeader({
           open ? 'md:ml-60 md:w-[calc(100%-240px)] w-full' : 'ml-0 w-full'
         }`}
       >
-      <div className="flex items-center w-full px-4">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className={`mr-2 ${open ? 'hidden' : ''}`}
-              aria-label={t('openDrawer')}
-              onClick={onDrawerOpen}
-            >
-              <Menu className="h-5 w-5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('openDrawer')}</TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="mr-2"
-              onClick={onGoBack}
-            >
-              <BookMarked className="h-5 w-5" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{t('go_back')}</TooltipContent>
-        </Tooltip>
-
-        <div
-          className={
-            mobile
-              ? 'ml-auto flex min-w-0 items-center overflow-x-auto'
-              : undefined
-          }
-          style={
-            mobile
-              ? undefined
-              : {
-                  position: 'absolute',
-                  left: '50%',
-                  transform: 'translate(-50%, 0)',
-                  width: 'auto',
-                  height: 'auto',
-                  display: 'flex',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                }
-          }
-        >
+        <div className="flex items-center w-full px-4">
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon"
-                className="mr-2"
-                onClick={onFixWidth}
+                className={`mr-2 ${open ? 'hidden' : ''}`}
+                aria-label={t('openDrawer')}
+                onClick={onDrawerOpen}
               >
-                <AlignHorizontalJustifyCenter className="h-5 w-5" />
+                <Menu className="h-5 w-5" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t('fix_width')}</TooltipContent>
+            <TooltipContent>{t('openDrawer')}</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -185,97 +144,162 @@ export default function ViewerHeader({
                 variant="ghost"
                 size="icon"
                 className="mr-2"
-                onClick={onFixHeight}
+                onClick={onGoBack}
               >
-                <AlignVerticalJustifyCenter className="h-5 w-5" />
+                <BookMarked className="h-5 w-5" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{t('fix_height')}</TooltipContent>
+            <TooltipContent>{t('go_back')}</TooltipContent>
           </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="mr-2"
-                onClick={onRecenter}
-              >
-                <Move className="h-5 w-5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('recenter')}</TooltipContent>
-          </Tooltip>
-
-          {!mobile && (
+          <div
+            className={
+              mobile
+                ? 'ml-auto flex min-w-0 items-center overflow-x-auto'
+                : undefined
+            }
+            style={
+              mobile
+                ? undefined
+                : {
+                    position: 'absolute',
+                    left: '50%',
+                    transform: 'translate(-50%, 0)',
+                    width: 'auto',
+                    height: 'auto',
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                  }
+            }
+          >
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="icon"
                   className="mr-2"
-                  onClick={onToggleFullscreen}
+                  onClick={onFixWidth}
                 >
-                  {isFullscreen ? (
-                    <Minimize className="h-5 w-5" />
-                  ) : (
-                    <Maximize className="h-5 w-5" />
-                  )}
+                  <AlignHorizontalJustifyCenter className="h-5 w-5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>{t('full_screen')}</TooltipContent>
+              <TooltipContent>{t('fix_width')}</TooltipContent>
             </Tooltip>
-          )}
 
-          {ai && !mobile && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant={upscaleActive ? 'secondary' : 'ghost'}
+                  variant="ghost"
                   size="icon"
                   className="mr-2"
-                  onClick={handleToggleUpscale}
+                  onClick={onFixHeight}
                 >
-                  <Sparkles className={`h-5 w-5 ${isUpscaling ? 'animate-spin' : ''}`} />
+                  <AlignVerticalJustifyCenter className="h-5 w-5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>
-                {isUpscaling
-                  ? 'Upscaling this page…'
-                  : upscaleActive
-                  ? 'AI upscaling on (Real-ESRGAN)'
-                  : 'Enable AI upscaling (Real-ESRGAN)'}
-              </TooltipContent>
+              <TooltipContent>{t('fix_height')}</TooltipContent>
             </Tooltip>
-          )}
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="mr-2"
-                onClick={onOpenBookSettings}
-              >
-                <SlidersHorizontal className="h-5 w-5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t('book_settings')}</TooltipContent>
-          </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="mr-2"
+                  onClick={onRecenter}
+                >
+                  <Move className="h-5 w-5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('recenter')}</TooltipContent>
+            </Tooltip>
 
-          <SubMenu
-            TBM={TBM}
-            bookmarked={bookmarked}
-            rotation={rotation}
-            setRotation={setRotation}
-            zoomLevel={zoomLevel}
-            setZoomLevel={setZoomLevel}
-            isMagnifierOn={isMagnifierOn}
-            setIsMagnifierOn={setIsMagnifierOn}
-          />
+            {!mobile && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="mr-2"
+                    onClick={onToggleFullscreen}
+                  >
+                    {isFullscreen ? (
+                      <Minimize className="h-5 w-5" />
+                    ) : (
+                      <Maximize className="h-5 w-5" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{t('full_screen')}</TooltipContent>
+              </Tooltip>
+            )}
+
+            {ai && !mobile && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={upscaleActive ? 'secondary' : 'ghost'}
+                    size="icon"
+                    className="mr-2"
+                    onClick={handleToggleUpscale}
+                  >
+                    <Sparkles
+                      className={`h-5 w-5 ${isUpscaling ? 'animate-spin' : ''}`}
+                    />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {isUpscaling
+                    ? 'Upscaling this page…'
+                    : upscaleActive
+                      ? 'AI upscaling on (Real-ESRGAN)'
+                      : 'Enable AI upscaling (Real-ESRGAN)'}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="mr-2"
+                  aria-label={t('page_text')}
+                  onClick={onOpenText}
+                >
+                  <Languages className="h-5 w-5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('page_text')}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="mr-2"
+                  onClick={onOpenBookSettings}
+                >
+                  <SlidersHorizontal className="h-5 w-5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{t('book_settings')}</TooltipContent>
+            </Tooltip>
+
+            <SubMenu
+              TBM={TBM}
+              bookmarked={bookmarked}
+              rotation={rotation}
+              setRotation={setRotation}
+              zoomLevel={zoomLevel}
+              setZoomLevel={setZoomLevel}
+              isMagnifierOn={isMagnifierOn}
+              setIsMagnifierOn={setIsMagnifierOn}
+            />
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
     </>
   );
 }
