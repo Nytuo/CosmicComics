@@ -405,6 +405,8 @@ pub fn run() {
             commands::updater::restart_app,
             commands::common::get_progress,
             commands::common::ping,
+            commands::confero::confero_test_connection,
+            commands::confero::confero_full_sync,
             commands::api::search_anilist,
             commands::api::marvel_search_only,
             commands::api::marvel_get_comics,

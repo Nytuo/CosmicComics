@@ -1573,6 +1573,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "confero-sync"
+version = "1.0.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "hex",
+ "hmac 0.12.1",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
 name = "console_error_panic_hook"
 version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1833,12 +1849,14 @@ dependencies = [
  "candle-onnx",
  "cbc 0.1.2",
  "chrono",
+ "confero-sync",
  "cosmic-client",
  "cosmic-core",
  "cosmic-protocol",
  "dotenv",
  "flate2",
  "futures",
+ "futures-util",
  "gethostname",
  "headless_chrome",
  "if-addrs",

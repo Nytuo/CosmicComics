@@ -772,6 +772,27 @@ export interface PlatformCapabilities {
   extensions: string[];
 }
 
+export const conferoTestConnection = async (): Promise<string> => {
+  return await invoke('confero_test_connection');
+};
+
+export interface ConferoSyncResult {
+  pushed: number;
+  /** Items left as edited in Confero, which won over this app's older copy. */
+  kept_from_confero: number;
+  unmatched: number;
+  /** Items without a catalog entry Confero knows (manual entries, other providers). */
+  skipped_unmapped: number;
+  updated_books: number;
+  updated_series: number;
+  inserted_series: number;
+  errors: string[];
+}
+
+export const conferoFullSync = async (): Promise<ConferoSyncResult> => {
+  const raw: string = await invoke('confero_full_sync');
+  return JSON.parse(raw);
+};
 export const getPlatformCapabilities =
   async (): Promise<PlatformCapabilities> => {
     return await invoke('get_platform_capabilities', {});

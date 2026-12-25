@@ -40,11 +40,16 @@ import {
   ExternalLink,
   BrainCircuit,
   CheckCircle2,
+  XCircle,
+  RefreshCw,
+  Cloud,
 } from 'lucide-react';
 import {
   getCredentialDefinitions,
   getApiCredentials,
   saveApiCredentials,
+  conferoTestConnection,
+  conferoFullSync,
   type CredentialDefinition,
 } from '@/API/TauriAPI.ts';
 import { invoke } from '@tauri-apps/api/core';
@@ -141,9 +146,11 @@ const care = careApi();
 
 export default function SettingsDialog({
   onClose,
+  onSyncComplete,
   openModal,
 }: {
   onClose: () => void;
+  onSyncComplete?: () => void;
   openModal: boolean;
 }) {
   const { t } = useTranslation();
@@ -286,6 +293,55 @@ export default function SettingsDialog({
 
   const handleToggleReveal = (key: string) => {
     setRevealedFields((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const [conferoStatus, setConferoStatus] = React.useState<
+    'idle' | 'testing' | 'syncing' | 'ok' | 'error'
+  >('idle');
+  const [conferoMsg, setConferoMsg] = React.useState('');
+
+  const handleTestConfero = async () => {
+    setConferoStatus('testing');
+    setConferoMsg('');
+    try {
+      setConferoMsg(await conferoTestConnection());
+      setConferoStatus('ok');
+    } catch (e: any) {
+      setConferoStatus('error');
+      setConferoMsg(String(e));
+    }
+  };
+
+  const handleConferoSync = async () => {
+    setConferoStatus('syncing');
+    setConferoMsg('');
+    try {
+      const result = await conferoFullSync();
+      const parts = [
+        `Sent ${result.pushed}`,
+        `updated ${result.updated_books + result.updated_series}`,
+        `added ${result.inserted_series} from Confero`,
+      ];
+      if (result.kept_from_confero > 0)
+        parts.push(`${result.kept_from_confero} kept as edited in Confero`);
+      if (result.skipped_unmapped > 0)
+        parts.push(
+          `${result.skipped_unmapped} skipped (no match in Confero's catalog)`
+        );
+      if (result.errors.length > 0) {
+        setConferoStatus('error');
+        setConferoMsg(
+          `${parts.join(' · ')}. Problems: ${result.errors.join('; ')}`
+        );
+      } else {
+        setConferoStatus('ok');
+        setConferoMsg(parts.join(' · '));
+      }
+      onSyncComplete?.();
+    } catch (e: any) {
+      setConferoStatus('error');
+      setConferoMsg(String(e));
+    }
   };
 
   const handleSaveCredentials = async () => {
@@ -748,6 +804,69 @@ export default function SettingsDialog({
                       </div>
                     ))}
                   </div>
+
+                  {!IS_WEB && (
+                    <div className="space-y-3 rounded-xl border border-border/80 p-4 bg-card shadow-2xs">
+                      <div className="flex items-center gap-2">
+                        <Cloud className="h-4 w-4 text-muted-foreground" />
+                        <p className="text-sm font-semibold text-foreground">
+                          Confero sync
+                        </p>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Paste the connection token from Confero above (Account,
+                        Security, Sync apps), save, then test the connection or
+                        sync your library.
+                      </p>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-2"
+                          onClick={handleTestConfero}
+                          disabled={
+                            conferoStatus === 'testing' ||
+                            conferoStatus === 'syncing'
+                          }
+                        >
+                          {conferoStatus === 'testing' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          Test connection
+                        </Button>
+                        <Button
+                          size="sm"
+                          className="gap-2"
+                          onClick={handleConferoSync}
+                          disabled={
+                            conferoStatus === 'testing' ||
+                            conferoStatus === 'syncing'
+                          }
+                        >
+                          {conferoStatus === 'syncing' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-3.5 w-3.5" />
+                          )}
+                          Sync now
+                        </Button>
+                      </div>
+                      {conferoStatus === 'ok' && conferoMsg && (
+                        <p className="flex items-center gap-1.5 text-xs text-green-500">
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                          {conferoMsg}
+                        </p>
+                      )}
+                      {conferoStatus === 'error' && conferoMsg && (
+                        <p className="flex items-center gap-1.5 text-xs text-destructive">
+                          <XCircle className="h-3.5 w-3.5 shrink-0" />
+                          {conferoMsg}
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 

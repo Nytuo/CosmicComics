@@ -29,6 +29,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 chrono = "0.4.41"
+# Local checkout of https://github.com/Nytuo/confero, next to this repository.
+confero-sync = { path = "../../../confero/sdk/rust" }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 md5 = "0.8.0"
 url = "2"
 bytes = "1"

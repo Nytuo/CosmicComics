@@ -6,6 +6,7 @@ pub mod api;
 pub mod care;
 pub mod collectionner;
 pub mod common;
+pub mod confero;
 pub mod cosmic;
 pub mod database;
 pub mod jellyfin;

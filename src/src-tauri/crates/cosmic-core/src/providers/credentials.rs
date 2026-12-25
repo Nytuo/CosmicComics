@@ -85,6 +85,20 @@ pub fn all_credential_definitions() -> Vec<CredentialDefinition> {
             is_secret: true,
             provider: "Translation".into(),
         },
+        CredentialDefinition {
+            key: "confero_token".into(),
+            label: "Connection token".into(),
+            description: "In Confero, open Account, Security, Sync apps and connect an app named CosmicComics. Paste its token here. It only opens Confero's sync, never your account.".into(),
+            is_secret: true,
+            provider: "Confero Sync".into(),
+        },
+        CredentialDefinition {
+            key: "confero_url".into(),
+            label: "Server URL (advanced)".into(),
+            description: "Leave blank to use confero.nytuo.fr. Only change this if you host Confero yourself.".into(),
+            is_secret: false,
+            provider: "Confero Sync".into(),
+        },
     ]
 }
 

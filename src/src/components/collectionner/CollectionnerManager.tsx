@@ -598,6 +598,7 @@ export default function MiniDrawer({
       <SettingsDialog
         openModal={openSettings}
         onClose={() => setOpenSettings(false)}
+        onSyncComplete={() => setRefreshKey((k) => k + 1)}
       />
       {!mobile && !IS_WEB && (
         <>
